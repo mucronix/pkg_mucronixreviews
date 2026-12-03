@@ -243,7 +243,7 @@ $rated  = (int) (one("SELECT id FROM #__content WHERE alias = 'rated-yoo'") ?: a
 $second = (int) (one("SELECT id FROM #__content WHERE alias = 'second-yoo'") ?: article('Second yoo', $other, '<p>Text of second yoo</p>'));
 $hidden = (int) (one("SELECT id FROM #__content WHERE alias = 'hidden-yoo'") ?: article('Hidden yoo', $other, '<p>Text of hidden yoo</p>'));
 run("UPDATE #__content SET state = 0 WHERE id = $hidden");
-run("UPDATE #__content SET introtext = '<p>Text of rated yoo</p>' WHERE id = $rated");
+run("UPDATE #__content SET introtext = '<p>Text of rated yoo</p>', `fulltext` = '' WHERE id = $rated");
 run('DELETE FROM #__mucronixreviews_reviews');
 run('DELETE FROM #__mucronixreviews_stats');
 review($rated, 'anna', 5, "Fine <b>bold</b> & \"quoted\"\nsecond line");
@@ -411,8 +411,63 @@ check('Cassiopeia: the block without UIkit', [1, false], [parts($html)['blocks']
 run("UPDATE #__template_styles SET home = IF(template = 'yootheme', '1', '0') WHERE client_id = 0");
 run("UPDATE #__content SET introtext = '<p>Text of rated yoo</p>' WHERE id = $rated");
 
+// ---------------------------------------------------------------- the automatic block and the builder (1.0.1)
+// The block is made only when the place of the events of Joomla reaches the page: a template of the builder may leave
+// it out or show it with the field "After Display Content" of the article.
+$assets = fn (string $html): array => [
+    'css'    => (bool) preg_match('~com_mucronixreviews/css/reviews(\.min)?\.css~', $html),
+    'js'     => (bool) preg_match('~com_mucronixreviews/js/reviews(\.min)?\.js~', $html),
+    'marker' => str_contains($html, '<!--mucronixreviews:'),
+];
+$events = ['type' => 'text', 'props' => ['content' => ''], 'source' => ['query' => ['name' => 'article', 'field' => ['name' => 'event']], 'props' => ['content' => ['name' => 'afterDisplayContent']]]];
+options(['schema_contexts' => ['com_content.article'], 'article_categories' => [(string) $cat], 'article_position' => 'after', 'article_show' => 'full']);
+
+template([mapped('title')]);
+$html = page($guest, $rated);
+check('auto, a template without the events: no block, no CSS and JS of the block', [200, 0, 0, ['css' => false, 'js' => false, 'marker' => false]], [$guest->status, parts($html)['blocks'], parts($html)['summaries'], $assets($html)]);
+check('auto, a template without the events: no rating in the graph', 0, substr_count($html, '"aggregateRating"'));
+
+template([element(['mode' => 'full'])]);
+$html = page($guest, $rated);
+check('auto, a template with the element: the element shows the block', [1, 1, ['css' => true, 'js' => true, 'marker' => false]], [parts($html)['blocks'], parts($html)['summaries'], $assets($html)]);
+check('auto, preview: the element is not told the block is on the page already', [1, false], [parts($html = page($preview, $rated))['blocks'], str_contains($html, $once)]);
+
+template([$events]);
+$html = page($guest, $rated);
+check('auto, a template with "After Display Content": the block there, once', [1, ['css' => true, 'js' => true, 'marker' => false]], [parts($html)['blocks'], $assets($html)]);
+check('auto, a template with "After Display Content": the block inside the text element', 1, preg_match('~<div class="uk-panel[^"]*">\s*<section class="mxr-block~', $html));
+
+template([element(['mode' => 'full']), $events]);
+check('auto, the element and "After Display Content": one block', [1, false], [parts($html = page($guest, $rated))['blocks'], $assets($html)['marker']]);
+
+templates([]);
+$html = page($guest, $rated);
+check('auto, no template: the block after the text', [1, true, false], [parts($html)['blocks'], strpos($html, 'Text of rated yoo') < strpos($html, '<section class="mxr-block'), $assets($html)['marker']]);
+
+// A page of the builder: YOOtheme shows its layout alone, without the events (RenderBuilderButton)
+$builtPage = function (array $elements) use ($rated): void {
+    global $db;
+
+    $layout = json_encode(layout(array_merge([['type' => 'text', 'props' => ['content' => '<p>Built page</p>']]], $elements)));
+    run("UPDATE #__content SET introtext = '', `fulltext` = '" . $db->real_escape_string("<!-- $layout -->") . "' WHERE id = $rated");
+};
+$builtPage([]);
+$html = page($guest, $rated);
+check('auto, a page of the builder: no block, no CSS and JS of the block', [true, 0, ['css' => false, 'js' => false, 'marker' => false]], [str_contains($html, 'Built page'), parts($html)['blocks'], $assets($html)]);
+$builtPage([element(['mode' => 'full'])]);
+$html = page($guest, $rated);
+check('auto, a page of the builder with the element: its block, once', [true, 1, ['css' => true, 'js' => true, 'marker' => false]], [str_contains($html, 'Built page'), parts($html)['blocks'], $assets($html)]);
+run("UPDATE #__content SET introtext = '<p>Text of rated yoo</p>', `fulltext` = '' WHERE id = $rated");
+options(['schema_contexts' => ['com_content.article']]);
+
+// A shortcode in the code of a text element is an example: it stays as it is
+template([['type' => 'text', 'props' => ['content' => '<p>Write <code>{mucronixreviews summary}</code> here</p><pre>{mucronixreviews id=' . $second . '}</pre>']]]);
+$html = page($guest, $rated);
+check('text element: shortcodes in code and pre stay', [true, true, 0], [str_contains($html, '<code>{mucronixreviews summary}</code>'), str_contains($html, '<pre>{mucronixreviews id=' . $second . '}</pre>'), parts($html)['summaries']]);
+
 $log = (string) @file_get_contents("$stand/php-errors.log");
-check('no PHP message of the package', [], array_values(array_filter(explode("\n", $log), fn ($line) => preg_match('~PHP (Warning|Notice|Deprecated|Fatal)~', $line) && str_contains($line, 'ucronix'))));
+check('no page kept the mark of a block made after the component', [], array_values(array_unique(Client::$marks)));
+check('no PHP message of the package',[], array_values(array_filter(explode("\n", $log), fn ($line) => preg_match('~PHP (Warning|Notice|Deprecated|Fatal)~', $line) && str_contains($line, 'ucronix'))));
 
 echo $failed ? "\n$failed failed, $passed passed\n" : "all $passed passed\n";
 exit($failed ? 1 : 0);

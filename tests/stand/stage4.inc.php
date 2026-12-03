@@ -173,9 +173,24 @@ run("UPDATE #__content SET introtext = '<p>Changed after caching</p>' WHERE id =
 $html = page($cached, $rated);
 [$blocks, $raw] = $schema($html);
 
-// Joomla loads no content plugin for a view from its cache: "Content - Joomla" adds no node, there is nothing to put
-// the rating into, and nothing of its own is made up
-check('schema: a page from the cache, no node of Joomla, no rating', [false, true, null, 0], [str_contains($html, 'Changed after caching'), str_contains($html, 'data-mxr-summary="com_content.article.' . $rated . '"'), nodeOf($blocks, $nodeId($rated)), $count($raw)]);
+// The automatic block of a view from the cache is made by the system plugin (since 1.0.1); the types of objects load
+// the content plugins, so "Content - Joomla" adds its node and the rating goes into it, as on a page not cached
+check('schema: a page from the cache with the automatic block, the node of Joomla, the rating', [false, true, 'Article', 1], [str_contains($html, 'Changed after caching'), str_contains($html, 'data-mxr-summary="com_content.article.' . $rated . '"'), nodeOf($blocks, $nodeId($rated))['@type'] ?? null, $count($raw)]);
+
+// With a shortcode alone Joomla loads no content plugin for a view from its cache: "Content - Joomla" adds no node,
+// there is nothing to put the rating into, and nothing of its own is made up
+file_put_contents("$site/configuration.php", $conf);
+sleep(3);
+plugin([]);
+run("UPDATE #__content SET introtext = '<p>Text of rated</p>{mucronixreviews}' WHERE id = $rated");
+$cleanCache();
+file_put_contents("$site/configuration.php", preg_replace('~public \$caching = .*?;~', 'public $caching = 1;', $conf));
+sleep(3);
+page($cached, $rated);
+run("UPDATE #__content SET introtext = '<p>Changed after caching</p>' WHERE id = $rated");
+$html = page($cached, $rated);
+[$blocks, $raw] = $schema($html);
+check('schema: a page from the cache with a shortcode, no node of Joomla, no rating', [false, true, null, 0], [str_contains($html, 'Changed after caching'), str_contains($html, 'data-mxr-summary="com_content.article.' . $rated . '"'), nodeOf($blocks, $nodeId($rated)), $count($raw)]);
 
 // A type chosen in the article: the node comes from the database, the page from the cache gets the rating
 $schemaRow('Book', '{"@type":"Book","name":"A book"}');
@@ -188,6 +203,7 @@ run("UPDATE #__content SET introtext = '<p>Text of rated</p>' WHERE id = $rated"
 file_put_contents("$site/configuration.php", $conf);
 sleep(3);
 $cleanCache();
+plugin(['categories' => [$child]]);
 
 // Without the plugin of Joomla nothing of its own
 run("UPDATE #__extensions SET enabled = 0 WHERE element = 'schemaorg' AND folder = 'system'");

@@ -11,6 +11,9 @@ final class Client
     public string $body = '';
     public string $location = '';
 
+    /** The pages that kept the mark of a block made after the component (since 1.0.1): there must be none */
+    public static array $marks = [];
+
     public function __construct(private string $base = 'http://127.0.0.1:8097/')
     {
     }
@@ -38,6 +41,10 @@ final class Client
         $head = substr($raw, 0, $size);
         $this->status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         $this->body = substr($raw, $size);
+
+        if (str_contains($this->body, '<!--mucronixreviews:block:')) {
+            self::$marks[] = curl_getinfo($curl, CURLINFO_EFFECTIVE_URL);
+        }
         $this->location = preg_match('~^Location: (.*)$~mi', $head, $m) ? trim($m[1]) : '';
         preg_match_all('~^Set-Cookie: ([^=]+)=([^;\r\n]*)~mi', $head, $all, PREG_SET_ORDER);
 

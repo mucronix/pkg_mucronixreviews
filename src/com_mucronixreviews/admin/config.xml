@@ -307,6 +307,12 @@
 			label="COM_MUCRONIXREVIEWS_FIELD_SCHEMA_CONTEXTS_LABEL"
 			description="COM_MUCRONIXREVIEWS_FIELD_SCHEMA_CONTEXTS_DESC"
 		/>
+		<field
+			name="schema_google_note"
+			type="note"
+			class="alert alert-warning w-100"
+			description="COM_MUCRONIXREVIEWS_SCHEMA_GOOGLE_NOTE"
+		/>
 	</fieldset>
 	<fieldset
 		name="data"

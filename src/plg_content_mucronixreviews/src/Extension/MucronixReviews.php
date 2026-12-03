@@ -250,7 +250,9 @@ final class MucronixReviews extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * Shows the block on the page of an article of the chosen categories.
+     * Holds the place of the block on the page of an article of the chosen categories. The system plugin makes the block
+     * after the component, only if the place reached the page: a template of the builder of YOOtheme Pro may leave out
+     * the events of the article.
      *
      * @param   string  $context  The context of the event
      * @param   mixed   $item     The article
@@ -281,11 +283,8 @@ final class MucronixReviews extends CMSPlugin implements SubscriberInterface
 
         $show = $component->getReviewService()->getSettings()->articleShow();
 
-        return $this->block(
-            $component,
-            $itemId,
-            ['form' => $show === 'full', 'list' => $show !== 'summary', 'return' => $this->returnUrl($component, $itemId)]
-        );
+        // Only the place: the block is made after the component if the template shows the events (since 1.0.1)
+        return $component->getBlockRenderer()->placeBlock(ArticleContext::NAME, $itemId, ['form' => $show === 'full', 'list' => $show !== 'summary']);
     }
 
     /**

@@ -396,6 +396,14 @@ foreach ([
     check("shortcode $text", [$expected, $text === '{mucronixreviewsx}'], [parts($html), stripos($html, '{mucronixreviews') !== false]);
 }
 
+// A shortcode in code is an example (since 1.0.1)
+$withText("<p>Write <code>{mucronixreviews summary}</code> in the text</p><pre class=\"language-html\">{mucronixreviews id=$second}</pre>");
+$html = page($guest, $main);
+check('shortcode in code and pre: the example stays', ['summary0', true, true], [parts($html), str_contains($html, '<code>{mucronixreviews summary}</code>'), str_contains($html, "<pre class=\"language-html\">{mucronixreviews id=$second}</pre>")]);
+$withText('<p>{mucronixreviews summary} or <code>{mucronixreviews}</code></p>');
+$html = page($guest, $main);
+check('shortcode and an example in one paragraph', ['summary1', true], [parts($html), str_contains($html, '<code>{mucronixreviews}</code>')]);
+
 $withText('<p class="x">{mucronixreviews}</p><p>After</p>');
 check('shortcode: no paragraph around the block', 0, preg_match('~<p[^>]*>\s*<section class="mxr-block"~', page($guest, $main)));
 $withText('<p>Rating: {mucronixreviews summary} here</p>');
@@ -432,6 +440,7 @@ plugin(['categories' => [$child]]);
 foreach ([
     '{mucronixreviews}' => 'block1 summary1 notice list', '{mucronixreviews summary}' => 'summary1',
     "{mucronixreviews summary id=$main}" => 'summary1', "{mucronixreviews summary id=$second}" => 'block1 summary2 notice list', '<p>No shortcode</p>' => 'block1 summary1 notice list',
+    '<p>See <code>{mucronixreviews}</code></p>' => 'block1 summary1 notice list', '<pre>{mucronixreviews summary}</pre>' => 'block1 summary1 notice list',
 ] as $text => $expected) {
     $withText($text);
     check("with the automatic block: $text", $expected, parts(page($guest, $main)));
@@ -440,6 +449,33 @@ foreach ([
 plugin(['categories' => [$child], 'position' => 'before']);
 $withText('{mucronixreviews}');
 check('with the automatic block before the text', 'block1 summary1 notice list', parts(page($guest, $main)));
+
+// The automatic block is made only when the template shows the events of the article (since 1.0.1)
+plugin(['categories' => [$child]]);
+$withText('<p>Text of main</p>');
+$override = "$site/templates/cassiopeia/html/com_content/article";
+@mkdir($override, 0777, true);
+file_put_contents("$override/default.php", '<?php defined("_JEXEC") or die; echo "<div class=\"no-events\">", $this->item->text, "</div>";');
+$html = page($guest, $main);
+check('automatic, a layout without the events: no block, no assets', [true, 'summary0', false], [str_contains($html, '<div class="no-events"><p>Text of main</p>'), parts($html), str_contains($html, 'com_mucronixreviews/')]);
+file_put_contents("$override/default.php", '<?php defined("_JEXEC") or die; echo $this->item->text, "<aside>", $this->item->event->afterDisplayContent, "</aside>";');
+$html = page($anna, $main);
+check('automatic, a layout with the events elsewhere: the block there', ['block1 summary1 form list', 1], [parts($html), preg_match('~<aside>\s*<section class="mxr-block"~', $html)]);
+unlink("$override/default.php");
+rmdir($override);
+check('automatic, and the layout of the core again', 'block1 summary1 notice list', parts(page($guest, $main)));
+
+// The mark in the text of an article is no way round the access of another one
+run("UPDATE #__content SET state = 2 WHERE id = $second");
+$withText("<p>Text of main</p><!--mucronixreviews:block:com_content.article:$second:fl-->");
+check('a mark of an archived article in a text: nothing of it', ['block1 summary1 notice list', false], [parts($html = page($guest, $main)), str_contains($html, 'data-mxr-summary="com_content.article.' . $second . '"')]);
+run("UPDATE #__content SET state = 1 WHERE id = $second");
+check('a mark of an available article in a text: as a shortcode with its id', 'block2 summary2 notice list', parts(page($guest, $main)));
+$withText("<p>Text of main</p><!--mucronixreviews:block:com_content.article:$second:x-->");
+$marks = Client::$marks;
+check('a broken mark is left alone, nothing made of it', ['block1 summary1 notice list', true], [parts($html = page($guest, $main)), str_contains($html, ":$second:x-->")]);
+// That page keeps the broken mark on purpose
+Client::$marks = $marks;
 plugin([]);
 
 // Lists and modules
@@ -453,6 +489,11 @@ run($content('featured = 0'));
 run("DELETE FROM #__content_frontpage WHERE content_id = $main");
 $guest->get("index.php?option=com_content&view=category&id=$child&format=feed&type=rss");
 check('shortcode in a feed: nothing', [200, true, false, 'summary0'], [$guest->status, str_contains($guest->body, 'Intro'), str_contains($guest->body, '{mucronixreviews'), parts($guest->body)]);
+$withText('{mucronixreviews}<p>Intro <code>{mucronixreviews summary}</code></p><pre>{mucronixreviews}</pre>');
+$guest->get("index.php?option=com_content&view=category&id=$child&format=feed&type=rss");
+// The description of an item is in CDATA, its tags as they are
+check('shortcode in a feed: the examples in code stay', [200, 2, true, true], [$guest->status, substr_count($guest->body, '{mucronixreviews'), str_contains($guest->body, '<code>{mucronixreviews summary}</code>'), str_contains($guest->body, '<pre>{mucronixreviews}</pre>')]);
+$withText('{mucronixreviews}<p>Intro</p>');
 check('shortcode outside the pages of the site: nothing', 'a  b', inside('$i = (object) ["text" => "a {mucronixreviews} b", "id" => ' . $main . ', "catid" => 2]; Joomla\CMS\Plugin\PluginHelper::importPlugin("content"); $app->getDispatcher()->dispatch("onContentPrepare", new Joomla\CMS\Event\Content\ContentPrepareEvent("onContentPrepare", ["context" => "com_content.article", "subject" => $i, "params" => new Joomla\Registry\Registry(), "page" => 0])); echo $i->text;'));
 check('shortcode in the index: nothing', 'a  b', inside('$i = (object) ["text" => "a {mucronixreviews} b"]; Joomla\CMS\Plugin\PluginHelper::importPlugin("content"); $app->getDispatcher()->dispatch("onContentPrepare", new Joomla\CMS\Event\Content\ContentPrepareEvent("onContentPrepare", ["context" => "com_finder.indexer", "subject" => $i, "params" => new Joomla\Registry\Registry(), "page" => 0])); echo $i->text;'));
 
@@ -537,6 +578,20 @@ run("UPDATE #__content SET introtext = '<p>Third</p>{mucronixreviews}' WHERE id 
 $testUser = (new Client())->login('anna');
 $testUser->review(['item_id' => 1]);
 check('cache: reviews of other objects leave it', false, str_contains(page(new Client(), $main), 'Third'));
+
+// The automatic block from the cache: the view keeps its place, the system plugin makes it (since 1.0.1)
+wipe();
+plugin(['categories' => [$child]]);
+$withText('<p>Cached auto</p>');
+// The cache goes: the options were changed in the database, Joomla keeps them in its cache (_system, in administrator/cache
+// on 6.2), the pages above too
+array_map('unlink', array_merge(glob("$site/cache/*/*.php") ?: [], glob("$site/administrator/cache/*/*.php") ?: []));
+page(new Client(), $main);
+run("UPDATE #__content SET introtext = '<p>Changed auto</p>' WHERE id = $main");
+$cached = page(new Client(), $main);
+check('cache, automatic: the page from the cache is whole', [true, 'block1 summary1 notice', 1, 1], [str_contains($cached, 'Cached auto'), parts($cached), preg_match('~com_mucronixreviews/css/reviews(\.min)?\.css~', $cached), preg_match('~com_mucronixreviews/js/reviews(\.min)?\.js~', $cached)]);
+check('cache, automatic: a user gets the form', 'block1 summary1 form', parts(page($cachingUser, $main)));
+plugin([]);
 file_put_contents("$site/configuration.php", $conf);
 sleep(3);
 

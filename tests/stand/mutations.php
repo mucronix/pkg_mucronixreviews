@@ -75,7 +75,7 @@ return [
     'rule-min'          => [$rules . 'WholenumberRule.php', '$number < (int) $element[\'min\']', 'false'],
     'rule-max'          => [$rules . 'WholenumberRule.php', '$number > (int) $element[\'max\']', 'false'],
     'rule-min-max'      => [$rules . 'TextminRule.php', '(int) $value > $maximum', 'false'],
-    'rule-groups'       => [$rules . 'GroupsRule.php', 'if (!$groups || ', 'if (false && '],
+    'rule-groups'       => [$rules . 'GroupsRule.php', "if (!\$groups) {\n            throw", "if (false) {\n            throw"],
     'field-escape'      => ['administrator/components/com_mucronixreviews/src/Field/ContextsField.php', "htmlspecialchars(\$handler->getLabel(), ENT_QUOTES, 'UTF-8')", '$handler->getLabel()'],
     'field-absent'      => ['administrator/components/com_mucronixreviews/src/Field/ContextsField.php', '(array) $this->value, static', '[], static'],
     // Stage 2
@@ -164,7 +164,7 @@ return [
     'code-module'        => [$content, '($ownId ?: $pageId);', '$ownId;'],
     'code-other'         => [$content, ': (bool) $registry->getHandler(ArticleContext::NAME)?->isAvailable($itemId, $user);', ': true;'],
     'code-other-archive' => [$content, ': (bool) $registry->getHandler(ArticleContext::NAME)?->isAvailable($itemId, $user);', ': $registry->isViewable(ArticleContext::NAME, $itemId, $user);'],
-    'code-case'          => [$codes, "\\b[^<>]*>~i', \$text", "\\b[^<>]*>~', \$text"],
+    'code-case'          => [$codes, "\\b[^<>]*>~is', \$text", "\\b[^<>]*>~s', \$text"],
     'code-alone'         => [$codes, "\$alone = (string) preg_replace(self::FILLER, '', (string) preg_replace(\$code, '', \$inner)) === '';", '$alone = false;'],
     'code-alone-text'    => [$codes, "\$alone = (string) preg_replace(self::FILLER, '', (string) preg_replace(\$code, '', \$inner)) === '';", '$alone = true;'],
     'code-emphasis'      => [$codes, "'~</?(?:em|strong|", "'~</?(?:strong|"],
@@ -261,4 +261,16 @@ return [
     // Since 0.6.1: an unknown group has a message of its own
     'rule-groups-unknown' => [$rules . 'GroupsRule.php', "Text::sprintf('COM_MUCRONIXREVIEWS_RULE_GROUPS_UNKNOWN'", "Text::sprintf('COM_MUCRONIXREVIEWS_RULE_GROUPS'"],
     'mail-uninstall'    => ['administrator/components/com_mucronixreviews/sql/uninstall.mysql.utf8.sql', "DELETE FROM `#__mail_templates` WHERE `extension` = 'com_mucronixreviews';", 'SELECT 1;'],
+    // Since 1.0.1: examples in code, the automatic block made after the component, the rules of Google
+    'code-skip-main'    => [$codes, "'~' . self::CODE_EXAMPLE . '|' . self::CODE . '|<(?<close>", "'~' . self::CODE . '|<(?<close>"],
+    'code-skip-codes'   => [$codes, "'~' . self::CODE_EXAMPLE . '(*SKIP)(*FAIL)|' . self::CODE . '~is'", "'~' . self::CODE . '~is'"],
+    'defer-off'         => [$content, '->placeBlock(ArticleContext::NAME, $itemId, ', '->renderBlock(ArticleContext::NAME, $itemId, '],
+    'fill-off'          => [$plugin, "if (!str_contains(\$html, '<!--mucronixreviews:block:')) {", 'if (true) {'],
+    'fill-content-only' => [$plugin, "if (!str_contains(\$html, '<!--mucronixreviews:block:')) {", "if (!str_contains(\$html, '<!--mucronixreviews:block:') || !class_exists('Mucronix\\\\Plugin\\\\Content\\\\MucronixReviews\\\\Extension\\\\MucronixReviews', false)) {"],
+    'fill-no-flags'     => [$block, "'form'   => str_contains(\$mark['flags'], 'f'),", "'form'   => true,"],
+    'fill-access'       => [$block, '$isVisible = $isPage ? $this->contexts->isViewable($context, $itemId, $user) : (bool) $handler?->isAvailable($itemId, $user);', '$isVisible = $this->contexts->isViewable($context, $itemId, $user);'],
+    'fill-leaves-mark'  => [$block, "if (!\$isVisible) {\n                    return '';", "if (!\$isVisible) {\n                    return \$mark[0];"],
+    'feed-skip-off'     => [$plugin, "'~' . \$code . '(*SKIP)(*FAIL)|\\{mucronixreviews", "'~\\{mucronixreviews"],
+    'schema-note-off'   => ['administrator/components/com_mucronixreviews/config.xml', 'description="COM_MUCRONIXREVIEWS_SCHEMA_GOOGLE_NOTE"', 'description=""'],
+    'schema-hint-key'   => ['administrator/components/com_mucronixreviews/src/Field/ContextsField.php', "'COM_MUCRONIXREVIEWS_FIELD_SCHEMA_HINT_'", "'COM_MUCRONIXREVIEWS_FIELD_SCHEMA_HINTS_'"],
 ];

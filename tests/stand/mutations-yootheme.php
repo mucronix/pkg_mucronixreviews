@@ -42,4 +42,8 @@ return [
     'once-empty'        => [$yoo . 'Element.php', "if (\$html === '' && \$preview) {", 'if ($preview) {'],
     'once-flag'         => ['plugins/system/mucronixreviews/yootheme/elements/mucronix_reviews/element.php', "(bool) app(Config::class)->get('app.isCustomizer')", 'false'],
     'once'              => [$block, "if (isset(\$this->blocks[\$context . '.' . \$itemId])) {", 'if (false) {'],
+    // Since 1.0.1: the automatic block is made only when the template shows the events of the article
+    'yoo-defer-off'     => ['plugins/content/mucronixreviews/src/Extension/MucronixReviews.php', '->placeBlock(ArticleContext::NAME, $itemId, ', '->renderBlock(ArticleContext::NAME, $itemId, '],
+    'yoo-fill-off'      => [$plugin, "if (!str_contains(\$html, '<!--mucronixreviews:block:')) {", 'if (true) {'],
+    'yoo-code-skip'     => ['plugins/content/mucronixreviews/src/Text/Shortcodes.php', "'~' . self::CODE_EXAMPLE . '|' . self::CODE . '|<(?<close>", "'~' . self::CODE . '|<(?<close>"],
 ];

@@ -19,6 +19,7 @@ use Joomla\CMS\Layout\FileLayout;
 use Joomla\CMS\Router\Route;
 use Joomla\CMS\Uri\Uri;
 use Joomla\CMS\User\User;
+use Mucronix\Component\MucronixReviews\Administrator\Context\YoothemeContextInterface;
 use Mucronix\Component\MucronixReviews\Administrator\Service\ContextRegistry;
 use Mucronix\Component\MucronixReviews\Administrator\Service\ModerationRules;
 use Mucronix\Component\MucronixReviews\Administrator\Service\ReviewService;
@@ -52,6 +53,14 @@ class BlockRenderer
         'success'  => 'uk-alert uk-alert-success',
         'error'    => 'uk-alert uk-alert-danger',
     ];
+
+    /**
+     * The start of the mark of a block that is made after the component, see placeBlock()
+     *
+     * @var    string
+     * @since  1.0.1
+     */
+    public const PLACE = 'mucronixreviews:block:';
 
     /**
      * The objects whose whole block is on the page: one for a page, however it is put there
@@ -108,6 +117,75 @@ class BlockRenderer
                 'anchor' => $this->anchor($context, $itemId),
                 'body'   => $this->renderBody($context, $itemId, $options),
             ]
+        );
+    }
+
+    /**
+     * Holds the place of a block that is made only if the place reaches the page (since 1.0.1): a template may leave out
+     * what an event gave, as the templates of the builder of YOOtheme Pro do with the events of an article, and it is
+     * known only after the component. Nothing is made and no asset is loaded now; fillPlaces() makes the block. The
+     * options are in the mark itself, so it stays whole in a cached view.
+     *
+     * @param   string   $context  The type of the object
+     * @param   integer  $itemId   The id of the object
+     * @param   array    $options  form and list, as for renderBlock()
+     *
+     * @return  string  The mark of the place
+     *
+     * @since   1.0.1
+     */
+    public function placeBlock(string $context, int $itemId, array $options = []): string
+    {
+        $flags = (($options['form'] ?? true) ? 'f' : '') . (($options['list'] ?? true) ? 'l' : '');
+
+        return '<!--' . self::PLACE . $context . ':' . $itemId . ':' . ($flags ?: '-') . '-->';
+    }
+
+    /**
+     * Makes the blocks whose marks reached the page, if the visitor may see their object. A mark that is not one is
+     * left as it is.
+     *
+     * @param   string  $html  The output of the component
+     * @param   User    $user  The visitor
+     *
+     * @return  string
+     *
+     * @since   1.0.1
+     */
+    public function fillPlaces(string $html, User $user): string
+    {
+        if (!str_contains($html, '<!--' . self::PLACE)) {
+            return $html;
+        }
+
+        return (string) preg_replace_callback(
+            '~<!--' . preg_quote(self::PLACE, '~') . '(?<context>[a-z0-9_]{1,50}\.[a-z0-9_]{1,50}):(?<id>[1-9]\d{0,9}):(?<flags>f?l?|-)-->~',
+            function (array $mark) use ($user): string {
+                $context = $mark['context'];
+                $itemId  = (int) $mark['id'];
+                $handler = $this->contexts->getHandler($context);
+
+                // The object of the page as on its page, an archived article too; any other as for a shortcode with an id
+                $isPage    = $handler instanceof YoothemeContextInterface && $handler->getPageItemId() === $itemId;
+                $isVisible = $isPage ? $this->contexts->isViewable($context, $itemId, $user) : (bool) $handler?->isAvailable($itemId, $user);
+
+                if (!$isVisible) {
+                    return '';
+                }
+
+                $url = (string) $handler->getUrl($itemId);
+
+                return $this->renderBlock(
+                    $context,
+                    $itemId,
+                    [
+                        'form'   => str_contains($mark['flags'], 'f'),
+                        'list'   => str_contains($mark['flags'], 'l'),
+                        'return' => $url !== '' ? $url : Uri::getInstance()->toString(),
+                    ]
+                );
+            },
+            $html
         );
     }
 

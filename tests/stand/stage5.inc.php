@@ -90,6 +90,12 @@ run("UPDATE #__users SET sendEmail = 1 WHERE username IN ('standadmin', 'mailadm
 run("UPDATE #__users SET block = 1 WHERE username = 'mailblocked'");
 $adminMail = strtolower((string) one("SELECT email FROM #__users WHERE username = 'standadmin'"));
 $sink      = fn (): array => mailedTo(mailbox());
+// mailedTo() sorts the addresses; the address of the administrator of a stand may be anywhere among them
+$sorted    = function (array $addresses): array {
+    sort($addresses);
+
+    return $addresses;
+};
 $authors   = [];
 
 foreach (['anna', 'boris', 'vera', 'gleb', 'dina', 'mailauthor'] as $name) {
@@ -186,13 +192,13 @@ $componentRules('{}');
 options(['notify_groups' => [8, 7, 6]]);
 clearMail();
 $send('dina', ['item_id' => 56, 'rating' => 3, 'text' => 'Text of dina']);
-check('mail: the moderators of the groups: not the manager without the right, the blocked, the one without system emails', [$adminMail, 'mailadmin@stand.invalid'], $sink());
+check('mail: the moderators of the groups: not the manager without the right, the blocked, the one without system emails', $sorted([$adminMail, 'mailadmin@stand.invalid']), $sink());
 check('mail: one message for each address', [1, 1], array_map(fn ($m) => count($m['to']), mailbox()));
 
 $componentRules('{"core.manage":{"6":1}}');
 clearMail();
 $send('dina', ['item_id' => 61, 'rating' => 3, 'text' => 'The manager may open it']);
-check('mail: the manager with both rights gets it', [$adminMail, 'mailadmin@stand.invalid', 'mailmanager@stand.invalid'], $sink());
+check('mail: the manager with both rights gets it', $sorted([$adminMail, 'mailadmin@stand.invalid', 'mailmanager@stand.invalid']), $sink());
 
 $componentRules('{"core.manage":{"6":1},"core.edit.state":{"6":0}}');
 clearMail();
@@ -212,7 +218,7 @@ check('mail: not to the author', [$adminMail], $sink());
 options(['notify_groups' => [8], 'notify_emails' => "extra@stand.invalid,\n" . strtoupper($adminMail) . "; second@stand.invalid"]);
 clearMail();
 $send('mailauthor', ['item_id' => 58, 'rating' => 3, 'text' => 'Text for the addresses']);
-check('mail: the additional addresses, each once', [$adminMail, 'extra@stand.invalid', 'second@stand.invalid', 3], array_merge($sink(), [count(mailbox())]));
+check('mail: the additional addresses, each once', [...$sorted([$adminMail, 'extra@stand.invalid', 'second@stand.invalid']), 3], array_merge($sink(), [count(mailbox())]));
 
 options(['notify_groups' => [], 'notify_emails' => 'mailauthor@stand.invalid']);
 clearMail();

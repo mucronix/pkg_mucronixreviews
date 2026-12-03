@@ -285,6 +285,7 @@ foreach (['anna' => 2, 'boris' => 2, 'vera' => 2, 'gleb' => 2, 'dina' => 2, 'avt
 // Only the checks of one stage, for mutants.php
 if (getenv('ONLY')) {
     require __DIR__ . '/stage' . (int) getenv('ONLY') . '.inc.php';
+    check('no page kept the mark of a block made after the component', [], array_values(array_unique(Client::$marks)));
 
     echo $failed ? "\n$failed failed, $passed passed\n" : "all $passed passed\n";
     exit($failed ? 1 : 0);
@@ -713,7 +714,12 @@ check('options: in the list of components', true, str_contains($page, 'component
 check('options: warning about the data', true, str_contains($page, 'deletes all reviews and ratings for good'));
 check('options: types, escaped', [true, false], [str_contains($page, 'Test &lt;b&gt;items'), str_contains($page, 'Test <b>items</b>')]);
 check('options: groups default', 1, preg_match('~<option value="2"\s+selected~', $page));
-check('options: the tab of the articles', [true, true, true, true, false], [str_contains($page, '>Joomla Articles<'), str_contains($page, 'name="jform[article_categories][]"'), str_contains($page, '<table class="table table-sm">'), str_contains($page, '<code>{mucronixreviews summary id=123}</code>'), str_contains($page, 'name="jform[title_mode]"')]);
+check('options: Schema.org, the rules of Google (since 1.0.1)', [1, 1, false], [
+    preg_match('~<div\s+class="alert alert-warning w-100"[^>]*>[^<]*Organization or LocalBusiness~', $page),
+    preg_match('~>\s*Articles <span class="form-text d-inline">— Google shows no stars for articles</span>~', $page),
+    str_contains($page, 'no stars for ordinary articles'),
+]);
+check('options: the tab of the articles',[true, true, true, true, false], [str_contains($page, '>Joomla Articles<'), str_contains($page, 'name="jform[article_categories][]"'), str_contains($page, '<table class="table table-sm">'), str_contains($page, '<code>{mucronixreviews summary id=123}</code>'), str_contains($page, 'name="jform[title_mode]"')]);
 
 $good = ['mode' => 'full', 'text_mode' => 'optional', 'text_min' => '20', 'text_max' => '3000', 'allowed_groups' => ['2'], 'allow_edit' => '1', 'user_delete' => 'keep', 'moderation' => 'text', 'links' => 'moderate', 'daily_limit' => '10', 'rounding' => 'half', 'show_date' => '1', 'date_format' => 'DATE_FORMAT_LC3', 'list_limit' => '10', 'list_order' => 'newest', 'keep_data' => '1', 'notify' => '1', 'notify_groups' => ['8'], 'notify_emails' => '', 'notify_hourly' => '20'];
 $save = function (array $change) use ($admin, $good, $id): array {
@@ -870,6 +876,7 @@ check('a clean installation after it', [['st_mucronixreviews_reviews', 'st_mucro
 
 $web = implode("", array_map("file_get_contents", glob("$stand/{web-*,php-errors}.log", GLOB_BRACE) ?: []));
 check('no PHP message in the log of the web server', [], array_values(array_unique(array_filter(explode("\n", $web), fn ($line) => preg_match('~PHP (Warning|Notice|Deprecated|Fatal)~', $line) && str_contains($line, 'ucronix')))));
+check('no page kept the mark of a block made after the component', [], array_values(array_unique(Client::$marks)));
 
 echo $failed ? "\n$failed failed, $passed passed\n" : "all $passed passed\n";
 exit($failed ? 1 : 0);

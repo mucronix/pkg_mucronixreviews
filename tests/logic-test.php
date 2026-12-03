@@ -209,7 +209,25 @@ $codes = [
     'other text is kept'      => ['<p>a</p><p>{mucronixreviews summary}</p><p>c</p>', '<p>a</p><span>Ssummary</span><p>c</p>'],
     'a link is text'          => ['<p><a href="/x">{mucronixreviews}</a></p>', '<p><a href="/x"></a></p><section>B</section>'],
     'not a paragraph'         => ['<div class="uk-panel">{mucronixreviews}</div>', '<div class="uk-panel"><section>B</section></div>'],
-    'pre is no paragraph'     => ['<pre>{mucronixreviews}</pre>', '<pre><section>B</section></pre>'],
+    'pre is an example'       => ['<pre>{mucronixreviews}</pre>', '<pre>{mucronixreviews}</pre>'],
+    'code in text'            => ['<p>Пример: <code>{mucronixreviews}</code></p>', '<p>Пример: <code>{mucronixreviews}</code></p>'],
+    'code alone'              => ['<p><code>{mucronixreviews id=5}</code></p>', '<p><code>{mucronixreviews id=5}</code></p>'],
+    'pre with attributes'     => ['<pre class="language-html"><code>{mucronixreviews summary id=3}</code></pre>', '<pre class="language-html"><code>{mucronixreviews summary id=3}</code></pre>'],
+    'code in upper case'      => ['<CODE class=x>{mucronixreviews}</Code >', '<CODE class=x>{mucronixreviews}</Code >'],
+    'pre over lines'          => ["<pre>\n<p>{mucronixreviews}</p>\n</pre>", "<pre>\n<p>{mucronixreviews}</p>\n</pre>"],
+    'code and a shortcode'    => ['<p>{mucronixreviews summary} или <code>{mucronixreviews}</code></p>', '<p><span>Ssummary</span> или <code>{mucronixreviews}</code></p>'],
+    'code and a block'        => ['<p>a {mucronixreviews} <code>{mucronixreviews id=2}</code></p>', '<p>a  <code>{mucronixreviews id=2}</code></p><section>B</section>'],
+    'code, then a paragraph'  => ['<p><code>{mucronixreviews}</code></p><p>{mucronixreviews id=4}</p>', '<p><code>{mucronixreviews}</code></p><section>Bid=4</section>'],
+    'pre closes a paragraph'  => ['<p>a {mucronixreviews}<pre>{mucronixreviews id=2}</pre><p>b</p>', '<p>a <section>B</section><pre>{mucronixreviews id=2}</pre><p>b</p>'],
+    'code in an open one'     => ['<p>a {mucronixreviews} <code>{mucronixreviews}</code><div>x</div>', '<p>a <section>B</section> <code>{mucronixreviews}</code><div>x</div>'],
+    'unclosed code'           => ['<p><code>{mucronixreviews}</p>', '<p><code></p><section>B</section>'],
+    'unclosed pre'            => ['<pre>{mucronixreviews}', '<pre><section>B</section>'],
+    'escaped code is text'    => ['<p>&lt;code&gt;{mucronixreviews summary}&lt;/code&gt;</p>', '<p>&lt;code&gt;<span>Ssummary</span>&lt;/code&gt;</p>'],
+    'precode is no tag'       => ['<precode>{mucronixreviews summary}</precode>', '<precode><span>Ssummary</span></precode>'],
+    'prefix is no pre'        => ['<prefix>{mucronixreviews summary}</pre>', '<prefix><span>Ssummary</span></pre>'],
+    'pre in a paragraph'      => ['<p>a {mucronixreviews}<pre>{mucronixreviews id=2}</pre> b</p>', '<p>a <section>B</section><pre>{mucronixreviews id=2}</pre> b</p>'],
+    'between two codes'       => ['<p><code>a</code> {mucronixreviews summary} <code>b</code></p>', '<p><code>a</code> <span>Ssummary</span> <code>b</code></p>'],
+    'code inside pre'         => ['<pre>x <code>y</code> {mucronixreviews}</pre>', '<pre>x <code>y</code> {mucronixreviews}</pre>'],
     'unclosed paragraph'      => ['<p>open <div>{mucronixreviews}</div><p>x</p>', '<p>open <div><section>B</section></div><p>x</p>'],
     'paragraph before'        => ['<p>a</p>{mucronixreviews}', '<p>a</p><section>B</section>'],
     'unknown argument'        => ['<p>{mucronixreviews foo}</p>', '<p>{mucronixreviews foo}</p>'],
@@ -228,6 +246,18 @@ check('shortcode: each rendered once, in order', ['', ' summary id=4'], $calls);
 $output = Shortcodes::replace('<p>{mucronixreviews}</p>', fn (): array => ['<section>A review: {mucronixreviews id=9}</section>', true]);
 check('shortcode: what is put in is not read again', '<section>A review: {mucronixreviews id=9}</section>', $output);
 check('shortcode: removed with its paragraph', '<p>a</p>', Shortcodes::replace('<p>a</p><p><em>{mucronixreviews}</em></p>', fn (): array => ['', false]));
+
+$calls = [];
+Shortcodes::replace('<p>See <code>{mucronixreviews id=1}</code></p><pre>{mucronixreviews summary}</pre>', $render);
+check('shortcode: an example in code is not rendered', [], $calls);
+check('shortcode: taken out for an index, the example stays', '<p><code>{mucronixreviews}</code></p>', Shortcodes::replace('<p><code>{mucronixreviews}</code></p><p>{mucronixreviews}</p>', fn (): array => ['', false]));
+
+$start = microtime(true);
+$pre   = Shortcodes::replace('<pre>' . str_repeat('<p>{mucronixreviews} <code>x ', 20000) . '</pre><p>{mucronixreviews}</p>', $render);
+check('shortcode: a long example is read', [true, 20000], [str_ends_with($pre, '</pre><section>B</section>'), substr_count($pre, '{mucronixreviews}')]);
+check('shortcode: a long example is fast', true, microtime(true) - $start < 1);
+$unclosed = Shortcodes::replace(str_repeat('<code>', 5000) . '{mucronixreviews}', $render);
+check('shortcode: many unclosed code tags', true, str_ends_with($unclosed, '<section>B</section>'));
 
 $start = microtime(true);
 $long  = Shortcodes::replace('<p>' . str_repeat('<em>x {mucronix ', 20000) . '{mucronixreviews}</p>' . str_repeat('<p>{', 20000), $render);

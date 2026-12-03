@@ -9,6 +9,18 @@
 	<changelog>
 		<element>pkg_mucronixreviews</element>
 		<type>package</type>
+		<version>1.0.1</version>
+		<fix>
+			<item>A shortcode inside the tags code or pre is an example and stays as it is.</item>
+			<item>The block under an article is made only when the page shows it. A template of the YOOtheme Pro builder without the field "After Display Content" no longer loads the styles and the script of the block for nothing, and the element "Mucronix Reviews" in it shows the block.</item>
+		</fix>
+		<addition>
+			<item>Schema.org: a warning that Google shows no stars for reviews of a business on its own website, and a hint at the articles.</item>
+		</addition>
+	</changelog>
+	<changelog>
+		<element>pkg_mucronixreviews</element>
+		<type>package</type>
 		<version>1.0.0</version>
 		<addition>
 			<item>Star ratings from 1 to 5 and text reviews by registered users of chosen groups, one review for each user and object.</item>

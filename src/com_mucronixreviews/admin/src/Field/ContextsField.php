@@ -64,9 +64,16 @@ class ContextsField extends CheckboxesField
         $component = Factory::getApplication()->bootComponent('com_mucronixreviews');
 
         if ($component instanceof MucronixReviewsComponent) {
+            $language = Factory::getApplication()->getLanguage();
+
             foreach ($component->getContextRegistry()->getHandlers() as $context => $handler) {
                 if ($handler->getSchemaType() !== null) {
-                    $options[$context] = HTMLHelper::_('select.option', $context, htmlspecialchars($handler->getLabel(), ENT_QUOTES, 'UTF-8'));
+                    // A word on what Google makes of the type, if the language has one for it (since 1.0.1)
+                    $hint = 'COM_MUCRONIXREVIEWS_FIELD_SCHEMA_HINT_' . strtoupper(str_replace('.', '_', $context));
+                    $text = htmlspecialchars($handler->getLabel(), ENT_QUOTES, 'UTF-8')
+                        . ($language->hasKey($hint) ? ' <span class="form-text d-inline">' . htmlspecialchars(Text::_($hint), ENT_QUOTES, 'UTF-8') . '</span>' : '');
+
+                    $options[$context] = HTMLHelper::_('select.option', $context, $text);
                 }
             }
         }

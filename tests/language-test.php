@@ -57,7 +57,8 @@ foreach (glob("$src/{*,*/*}/language/en-GB/*.ini", GLOB_BRACE) as $english) {
 $used = [];
 
 // Keys that are put together in the code or by a layout of the core
-foreach (['EMPTYSTATE_TITLE', 'EMPTYSTATE_CONTENT', 'N_ITEMS_PUBLISH', 'N_ITEMS_PENDING', 'N_ITEMS_REJECT', 'N_ITEMS_SPAM', 'N_ITEMS_TRASH'] as $key) {
+// The hint of a type in "Output the Markup" is found by the name of the type (since 1.0.1)
+foreach (['EMPTYSTATE_TITLE', 'EMPTYSTATE_CONTENT', 'N_ITEMS_PUBLISH', 'N_ITEMS_PENDING', 'N_ITEMS_REJECT', 'N_ITEMS_SPAM', 'N_ITEMS_TRASH', 'FIELD_SCHEMA_HINT_COM_CONTENT_ARTICLE'] as $key) {
     $used['com_mucronixreviews']['COM_MUCRONIXREVIEWS_' . $key] = true;
 }
 

@@ -50,6 +50,7 @@ final class MucronixReviews extends CMSPlugin implements SubscriberInterface
             'onAfterInitialise'         => 'onAfterInitialise',
             'onUserAfterDelete'         => 'onUserAfterDelete',
             'onPreprocessMenuItems'     => 'onPreprocessMenuItems',
+            'onAfterDispatch'           => 'onAfterDispatch',
             'onAfterRender'             => 'onAfterRender',
             // After the plugins of Joomla that add the node of the object
             'onSchemaBeforeCompileHead' => ['onSchemaBeforeCompileHead', Priority::LOW],
@@ -147,7 +148,42 @@ final class MucronixReviews extends CMSPlugin implements SubscriberInterface
     }
 
     /**
+     * Makes the blocks whose places reached the output of the component (since 1.0.1): the automatic block of an article
+     * is only a place until it is known whether the template shows the events of the article. Here, not in the content
+     * plugin: Joomla does not load the content plugins for a view from its cache. The head is made later, so the assets
+     * of a block still go into it.
+     *
+     * @return  void
+     *
+     * @since   1.0.1
+     */
+    public function onAfterDispatch(): void
+    {
+        $app      = $this->getApplication();
+        $document = $app->getDocument();
+
+        if (!$app->isClient('site') || !$document instanceof HtmlDocument) {
+            return;
+        }
+
+        $html = (string) $document->getBuffer('component');
+
+        if (!str_contains($html, '<!--mucronixreviews:block:')) {
+            return;
+        }
+
+        $component = ComponentHelper::isEnabled('com_mucronixreviews') ? $app->bootComponent('com_mucronixreviews') : null;
+
+        $html = $component instanceof MucronixReviewsComponent
+            ? $component->getBlockRenderer()->fillPlaces($html, $app->getIdentity())
+            : (string) preg_replace('~<!--mucronixreviews:block:[^<>]*-->~', '', $html);
+
+        $document->setBuffer($html, ['type' => 'component']);
+    }
+
+    /**
      * Takes the shortcode out of a feed: Joomla does not prepare the content of feeds, so the content plugin is not asked.
+     * A shortcode in code is an example and stays, as on the page (since 1.0.1).
      *
      * @return  void
      *
@@ -164,7 +200,9 @@ final class MucronixReviews extends CMSPlugin implements SubscriberInterface
         $body = (string) $app->getBody();
 
         if (stripos($body, '{mucronixreviews') !== false) {
-            $app->setBody(preg_replace('~\{mucronixreviews(?:\s+(?:summary|id=\d{1,10}))*\s*\}~i', '', $body) ?? $body);
+            // In a feed the HTML of the items is escaped: &lt;code&gt;
+            $code = '(?:<|&lt;)(?<tag>pre|code)\b(?:(?!&gt;)[^<>])*(?:>|&gt;).*?(?:<|&lt;)/\k<tag>\s*(?:>|&gt;)';
+            $app->setBody(preg_replace('~' . $code . '(*SKIP)(*FAIL)|\{mucronixreviews(?:\s+(?:summary|id=\d{1,10}))*\s*\}~is', '', $body) ?? $body);
         }
     }
 

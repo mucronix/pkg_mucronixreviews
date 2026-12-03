@@ -22,6 +22,8 @@ namespace Mucronix\Plugin\Content\MucronixReviews\Text;
  * - A block in a paragraph with other text goes right after the paragraph: inside it the browser would close the
  *   paragraph itself and carry the emphasis into the block.
  * - Anything else stands where its shortcode was.
+ * - A shortcode in <code> or <pre> is an example and stays as it is (since 1.0.1). An unclosed <code> or <pre> keeps
+ *   nothing: the shortcode after it is replaced.
  *
  * The text is read once from the start to the end, so a shortcode in what is put in is not replaced again. The patterns
  * have no nested repetition: a long paragraph does not exhaust the stack of the regular expressions.
@@ -49,6 +51,14 @@ final class Shortcodes
     private const FILLER = '~</?(?:em|strong|b|i|u|s|small|mark|span|font)(?:\s[^<>]*)?>|<br\s*/?>|&nbsp;|&#160;|&#x0*a0;|' . "\u{00A0}" . '|\s~i';
 
     /**
+     * Code with its tags: what is in it is an example, not a shortcode. The group "example" is the tag.
+     *
+     * @var    string
+     * @since  1.0.1
+     */
+    private const CODE_EXAMPLE ='<(?<example>pre|code)\b[^<>]*>.*?</\k<example>\s*>';
+
+    /**
      * Tags a paragraph cannot hold: a paragraph that seems to go over one of them was not closed
      *
      * @var    string
@@ -74,8 +84,9 @@ final class Shortcodes
             return $text;
         }
 
-        // The shortcodes and the tags of blocks, in their order
-        preg_match_all('~' . self::CODE . '|<(?<close>/?)(?<tag>' . self::BLOCKS . ')\b[^<>]*>~i', $text, $found, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        // The examples in code, the shortcodes and the tags of blocks, in their order. An example comes first: a closed
+        // <pre> is taken whole, an unclosed one is still the tag of a block.
+        preg_match_all('~' . self::CODE_EXAMPLE . '|' . self::CODE . '|<(?<close>/?)(?<tag>' . self::BLOCKS . ')\b[^<>]*>~is', $text, $found, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
 
         $result = '';
         $done   = 0;
@@ -86,8 +97,16 @@ final class Shortcodes
             [$whole, $at] = $match[0];
             $end          = $at + \strlen($whole);
             $tag          = strtolower($match['tag'][0] ?? '');
+            $example      = strtolower($match['example'][0] ?? '');
 
-            if ($tag === '') {
+            // Code in a line is left as it is; a block of code is a block, it closes a paragraph left open
+            if ($example === 'code') {
+                continue;
+            }
+
+            if ($example === 'pre') {
+                $tag = 'pre';
+            } elseif ($tag === '') {
                 // A shortcode inside a paragraph waits for its end, any other is replaced at once
                 if ($open !== null) {
                     $codes = true;
@@ -101,7 +120,7 @@ final class Shortcodes
                 continue;
             }
 
-            $closes = $match['close'][0] === '/';
+            $closes = ($match['close'][0] ?? '') === '/';
 
             if ($open !== null && $codes) {
                 $result .= substr($text, $done, $open - $done);
@@ -143,7 +162,7 @@ final class Shortcodes
      */
     private static function paragraph(string $open, string $inner, string $close, callable $render): string
     {
-        $code  = '~' . self::CODE . '~i';
+        $code  = self::codes();
         $alone = (string) preg_replace(self::FILLER, '', (string) preg_replace($code, '', $inner)) === '';
         $after = '';
         $put   = '';
@@ -185,6 +204,18 @@ final class Shortcodes
      */
     private static function inPlace(string $text, callable $render): string
     {
-        return (string) preg_replace_callback('~' . self::CODE . '~i', static fn (array $match): string => $render(strtolower($match['arguments']))[0], $text);
+        return (string) preg_replace_callback(self::codes(), static fn (array $match): string => $render(strtolower($match['arguments']))[0], $text);
+    }
+
+    /**
+     * The pattern of the shortcodes that are not examples in code: code with its tags is passed over.
+     *
+     * @return  string
+     *
+     * @since   1.0.1
+     */
+    private static function codes(): string
+    {
+        return '~' . self::CODE_EXAMPLE . '(*SKIP)(*FAIL)|' . self::CODE . '~is';
     }
 }
