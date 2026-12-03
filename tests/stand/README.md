@@ -2,6 +2,26 @@
 
 End-to-end checks of the package on a throwaway Joomla with a MySQL of its own, in a temporary folder. No other site and no other database of the machine is touched.
 
+## stand.sh
+
+`stand.sh` does steps 1–4 below:
+
+    PHP=<php> MYSQLD=<mysqld> MYSQL=<mysql> LANGS=<a Joomla 6 site with ru-RU and uk-UA> \
+      tests/stand/stand.sh setup <stand> <Joomla_6.x.y-Stable-Full_Package.zip>
+    tests/stand/stand.sh up <stand>
+    tests/stand/stand.sh down
+
+`setup` makes a new stand and leaves it running; `up` starts a stand made before; `down` stops the running one. The programs come from `PHP`, `MYSQLD`, `MYSQL` (by default `php`, `mysqld`, `mysql` in `PATH`). `LANGS` is only read; without it the stand has English only, and the checks of the Russian and Ukrainian strings fail.
+
+- **One stand at a time.** All stands use MySQL on 127.0.0.1:33998 and the web servers on 127.0.0.1:8097–8102. A check run against one stand while another is up writes into the database of the one that is up. Before a run on another stand: `stand.sh up <that stand>` (it stops the running one first).
+- **`live_site` under `php -S`.** The built-in server runs as `cli-server`; Joomla takes it for the command line and makes its base address of the path of the request (`Uri::base()`), so return addresses come out as `index.php/index.php?…`. Not so under Apache or PHP-FPM. `setup` sets `live_site = 'http://127.0.0.1:8097'` in `configuration.php`; a stand made by hand needs the same.
+- **SEF.** Left as Joomla installs it: SEF on, URL rewriting off (addresses `/index.php/…`). `php -S` rewrites nothing, so rewriting must stay off; the checks pass with SEF on and with SEF off.
+- After installing a package, wait a few seconds before the first request: OPcache of `php -S` looks at changed files every two seconds.
+
+`php tests/stand/clean-check.php <stand>` on a new stand (nothing of the package installed): install, uninstall keeping the data, install over it, uninstall deleting it; after each uninstallation the files and the tables of the site are compared with a snapshot taken before the installation. `BREAK=file` or `BREAK=table` leaves something behind on purpose: the snapshot checks must turn red.
+
+## By hand
+
 1. Unpack the full package of Joomla (6.1.3 and 6.2.0 from their releases on GitHub, the sha256 checked against the one in the release) into `<stand>/site`, give all the files today's date.
 2. `mysqld --no-defaults --initialize-insecure --datadir=<stand>/mysql-data`, then `mysqld --no-defaults --datadir=<stand>/mysql-data --port=33998 --bind-address=127.0.0.1 --mysqlx=OFF`.
 3. Database `stand`, user `stand` / `stand-only-pass-1`; install Joomla with `installation/joomla.php` (prefix `st_`, administrator `standadmin` / `stand-only-pass-1`). `error_reporting = maximum`.
