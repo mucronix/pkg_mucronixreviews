@@ -13,6 +13,7 @@ $service = __DIR__ . '/../src/com_mucronixreviews/admin/src/Service/';
 
 require $service . 'Settings.php';
 require $service . 'LinkDetector.php';
+require $service . 'StopWords.php';
 require $service . 'TextCleaner.php';
 require $service . 'ModerationRules.php';
 require $service . 'SchemaGraph.php';
@@ -26,6 +27,7 @@ use Mucronix\Component\MucronixReviews\Administrator\Service\ModeratorMail;
 use Mucronix\Component\MucronixReviews\Administrator\Service\SaveResult;
 use Mucronix\Component\MucronixReviews\Administrator\Service\SchemaGraph;
 use Mucronix\Component\MucronixReviews\Administrator\Service\Settings;
+use Mucronix\Component\MucronixReviews\Administrator\Service\StopWords;
 use Mucronix\Component\MucronixReviews\Administrator\Service\TextCleaner;
 use Mucronix\Plugin\Content\MucronixReviews\Text\Shortcodes;
 
@@ -138,6 +140,96 @@ foreach ($edited as [$mode, $linksMode, $was, $changed, $hasLinks, $state]) {
     $settings = new Settings(['moderation' => $mode, 'links' => $linksMode]);
     check("edited: $mode/$linksMode " . json_encode([$was, $changed, $hasLinks]), $state, ModerationRules::stateOfEdited($settings, $was, $changed, $hasLinks));
 }
+
+// Stop words: a review with one goes to moderation whatever the mode, an unchanged text keeps its state, spam stays
+foreach (['all', 'text', 'none'] as $mode) {
+    $settings = new Settings(['moderation' => $mode, 'links' => 'allow']);
+    check("new with a stop word: $mode", 0, ModerationRules::stateOfNew($settings, true, false, true));
+    check("edited with a stop word: $mode", 0, ModerationRules::stateOfEdited($settings, 1, true, false, true));
+    check("stars only, old stop word: $mode", 1, ModerationRules::stateOfEdited($settings, 1, false, false, true));
+    check("spam with a stop word: $mode", -3, ModerationRules::stateOfEdited($settings, -3, true, false, true));
+}
+
+$none = new Settings(['moderation' => 'none', 'links' => 'allow']);
+check('new without a stop word: none', 1, ModerationRules::stateOfNew($none, true, false, false));
+check('edited without a stop word: none', 1, ModerationRules::stateOfEdited($none, 1, true, false, false));
+
+// Entries of a list: lines or commas, spaces at the ends and empty ones go
+check('entries: lines and commas', ['казино', 'viagra*', '*porn*', 'ставк*'], StopWords::entries("казино, viagra*\r\n\n  *porn* ,,\n\tставк*  \n"));
+check('entries: no-break space', ['casino'], StopWords::entries("\u{A0}casino\u{A0}"));
+check('entries: empty', [], StopWords::entries(" \n , \n"));
+
+// Entries that can be used: letters, digits, an apostrophe, * at the start or the end, two letters or digits
+foreach (['казино', 'viagra*', '*porn', '*бля*', "п'ятниця", 'п’ятниця', 'пʼятниця', '18plus', 'ЁЛКА', 'ab', "'казино'"] as $entry) {
+    check("valid entry: $entry", true, StopWords::isValid($entry));
+}
+
+foreach (['(казино', 'kaz-ino', 'два слова', 'site.com', 'a', '*', '**', 'ab**', '*a*', 'ка*зино', 'casino!', '<b>', '.*', '[a-z]+', "'a'", 'х_у'] as $entry) {
+    check("invalid entry: $entry", false, StopWords::isValid($entry));
+}
+
+check('compile: invalid entries go, the rest as compared', ['казино', 'елка*'], StopWords::compile("Казино\n(казино\nказино\nЁлка*"));
+check('compile: no more than the most', StopWords::MAX, \count(StopWords::compile(implode(',', array_map(fn (int $i): string => "w$i", range(1, StopWords::MAX + 5))))));
+
+// Matching. [text, stop words, exceptions, holds a stop word]
+$stop = function (string $text, string $stops, string $exceptions = ''): bool {
+    return StopWords::contains($text, StopWords::compile($stops), StopWords::compile($exceptions));
+};
+$matches = [
+    'whole word'                     => ['Лучшее казино города', 'казино', '', true],
+    'upper case, Cyrillic'           => ['КАЗИНО рядом', 'казино', '', true],
+    'title case, Cyrillic'           => ['Казино рядом', 'казино', '', true],
+    'entry in upper case'            => ['казино рядом', 'КАЗИНО', '', true],
+    'ё in the text'                  => ['ЁЛКА в зале', 'елка', '', true],
+    'ё in the entry'                 => ['елка в зале', 'ёлка', '', true],
+    'Latin, upper case'              => ['Try VIAGRA now', 'viagra', '', true],
+    'inside another word: no'        => ['Это процедура', 'дура', '', false],
+    'whole word, ending: no'         => ['дураку не скажу', 'дурак', '', false],
+    'begins so'                      => ['дураку не скажу', 'дурак*', '', true],
+    'begins so, not inside'          => ['надурака', 'дурак*', '', false],
+    'ends so'                        => ['Отличный кешбэк', '*бэк', '', true],
+    'ends so, not at the start'      => ['бэкап готов', '*бэк', '', false],
+    'holds it'                       => ['надурили всех', '*дур*', '', true],
+    'hyphen splits words'            => ['онлайн-казино', 'казино', '', true],
+    'punctuation around'             => ['(казино), «казино»!', 'казино', '', true],
+    'digits stick to a word'         => ['казино777', 'казино', '', false],
+    'digits, begins so'              => ['казино777', 'казино*', '', true],
+    'apostrophes of Ukrainian'       => ['Знижки в пʼятницю', "п'ятниц*", '', true],
+    'apostrophe ’ in the text'       => ['Знижки в п’ятницю', "п'ятниц*", '', true],
+    'apostrophe in the entry'        => ["Знижки в п'ятницю", 'п’ятниц*', '', true],
+    'quotes in the text'             => ["Слово 'казино' тут", 'казино', '', true],
+    'empty list'                     => ['казино', '', '', false],
+    'only invalid entries'           => ['казино', '(казино', '', false],
+    'empty text'                     => ['', 'казино', '', false],
+    'second line'                    => ["Хорошо\nказино", 'казино', '', true],
+    'exception, whole word'          => ['Хорошая доставка', '*ставк*', 'доставка', false],
+    'exception, begins so'           => ['Хорошая доставка', '*ставк*', 'доставк*', false],
+    'exception begins so: not in употребляю' => ['Я употребляю', '*бля*', 'потребл*', true],
+    'exception holds it'             => ['Я употребляю', '*бля*', '*потребл*', false],
+    'exception ends so'              => ['Мой кешбэк', '*бэк*', '*шбэк', false],
+    'exception covers one word only' => ['доставка и ставки', '*ставк*', '*доставк*', true],
+    'exception, other word'          => ['доставка и казино', '*ставк*,казино', '*доставк*', true],
+    'exception in upper case'        => ['ДОСТАВКА', '*ставк*', '*Доставк*', false],
+    'exception alone does nothing'   => ['доставка', '', '*доставк*', false],
+];
+
+foreach ($matches as $name => [$text, $stops, $exceptions, $expected]) {
+    check("stop words: $name", $expected, $stop($text, $stops, $exceptions));
+}
+
+$long  = str_repeat('слово другое ещё одно ', 800) . 'финал';
+$many  = implode("\n", array_map(fn (int $i): string => "*w{$i}x*", range(1, StopWords::MAX)));
+$start = microtime(true);
+check('stop words: a long text and the longest list', false, $stop($long, $many, $many));
+check('stop words: under a second', true, microtime(true) - $start < 1);
+check('stop words: an invalid text is no error', false, $stop("\xC3\x28 казино", 'слово'));
+
+$words = new Settings(['stop_words' => "казино\n(казино", 'stop_words_exceptions' => 'Доставк*']);
+check('settings: stop words', ['казино'], $words->stopWords());
+check('settings: exceptions', ['доставк*'], $words->stopWordExceptions());
+check('default stop words', [], (new Settings([]))->stopWords());
+check('default exceptions', [], (new Settings([]))->stopWordExceptions());
+check('odd stop words', [], (new Settings(['stop_words' => ['x']]))->stopWords());
 
 // Defaults: an option that was never saved
 $settings = new Settings([]);
@@ -316,6 +408,7 @@ check('needs a moderator: new and waiting', true, (new SaveResult(1, $W, true))-
 check('needs a moderator: waited already', false, (new SaveResult(1, $W, false, $W))->needsModerator());
 check('needs a moderator: published again', true, (new SaveResult(1, $W, false, $P))->needsModerator());
 check('needs a moderator: published', false, (new SaveResult(1, $P, true))->needsModerator());
+check('result: stop words', [false, true], [(new SaveResult(1, $W, true))->hasStops, (new SaveResult(1, $W, true, null, false, true))->hasStops]);
 
 $fresh = new Settings([]);
 check('notify: on by default', true, $fresh->notify());

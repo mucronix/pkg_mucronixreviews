@@ -29,7 +29,7 @@ End-to-end checks of the package on a throwaway Joomla with a MySQL of its own, 
 4. Six web servers: `php -S 127.0.0.1:8097 -t <stand>/site` and the same on 8098 to 8102. One has a single worker on Windows, the checks of requests sent at once need several.
 5. `php tests/stand/drive.php <stand>`.
 
-The mail of the stand: `drive.php` points `configuration.php` of the stand at `smtp-sink.php` (127.0.0.1:2526), starts it and stops it at the end. Every message becomes a file in `<stand>/mail`; nothing leaves the machine. It also logs the category `com_mucronixreviews` (`administrator/logs/custom-logging.php`), as an administrator can choose in the Global Configuration. The checks of the email to the moderators are `stage5.inc.php` (`ONLY=5` runs them alone).
+The mail of the stand: `drive.php` points `configuration.php` of the stand at `smtp-sink.php` (127.0.0.1:2526), starts it and stops it at the end. Every message becomes a file in `<stand>/mail`; nothing leaves the machine. It also logs the category `com_mucronixreviews` (`administrator/logs/custom-logging.php`), as an administrator can choose in the Global Configuration. The checks of the email to the moderators are `stage5.inc.php` (`ONLY=5` runs them alone). The checks of the stop words and their exceptions are `stage6.inc.php` (`ONLY=6`); the rules of their options are with the other options in `drive.php`. Both read the mail through `mail.inc.php`.
 
 `php tests/stand/mutants.php <stand>` breaks one thing at a time in the installed copy (`mutations.php`): the run must stop at a red check that names it.
 

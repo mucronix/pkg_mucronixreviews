@@ -41,16 +41,18 @@ final class ModerationRules
      * @param   Settings  $settings    The options
      * @param   boolean   $hasContent  Whether it has a text
      * @param   boolean   $hasLinks    Whether it holds a link
+     * @param   boolean   $hasStops    Whether it holds a stop word (since 1.1.0)
      *
      * @return  integer
      *
      * @since   0.1.0
      */
-    public static function stateOfNew(Settings $settings, bool $hasContent, bool $hasLinks): int
+    public static function stateOfNew(Settings $settings, bool $hasContent, bool $hasLinks, bool $hasStops = false): int
     {
         $waits = $settings->moderation() === 'all'
             || ($settings->moderation() === 'text' && $hasContent)
-            || ($settings->links() === 'moderate' && $hasLinks);
+            || ($settings->links() === 'moderate' && $hasLinks)
+            || $hasStops;
 
         return $waits ? self::PENDING : self::PUBLISHED;
     }
@@ -62,12 +64,13 @@ final class ModerationRules
      * @param   integer   $state           The state it had
      * @param   boolean   $contentChanged  Whether the text has changed
      * @param   boolean   $hasLinks        Whether they hold a link
+     * @param   boolean   $hasStops        Whether they hold a stop word (since 1.1.0)
      *
      * @return  integer
      *
      * @since   0.1.0
      */
-    public static function stateOfEdited(Settings $settings, int $state, bool $contentChanged, bool $hasLinks): int
+    public static function stateOfEdited(Settings $settings, int $state, bool $contentChanged, bool $hasLinks, bool $hasStops = false): int
     {
         if (!$contentChanged || $state === self::SPAM) {
             return $state;
@@ -78,7 +81,7 @@ final class ModerationRules
             return self::PENDING;
         }
 
-        $waits = $settings->moderation() !== 'none' || ($settings->links() === 'moderate' && $hasLinks);
+        $waits = $settings->moderation() !== 'none' || ($settings->links() === 'moderate' && $hasLinks) || $hasStops;
 
         return $waits ? self::PENDING : self::PUBLISHED;
     }

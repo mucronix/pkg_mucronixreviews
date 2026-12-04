@@ -767,6 +767,13 @@ foreach (
         [['notify_groups' => ['777']], 'Recipient Groups: there is no such group.'],
         [['notify_hourly' => '-1'], 'Most Emails per Hour: no less than 0.'],
         [['notify_hourly' => 'x'], 'Most Emails per Hour: enter a whole number.'],
+        [['stop_words' => "казино\n(казино"], 'Stop Words: "(казино" cannot be used.'],
+        [['stop_words_exceptions' => 'kaz-ino'], 'Stop Word Exceptions: "kaz-ino" cannot be used.'],
+        [['stop_words' => 'два слова'], 'Stop Words: "два слова" cannot be used.'],
+        [['stop_words' => 'site.com'], 'Stop Words: "site.com" cannot be used.'],
+        [['stop_words' => 'ка*зино'], 'Stop Words: "ка*зино" cannot be used.'],
+        [['stop_words' => '*я*'], 'Stop Words: "*я*" cannot be used.'],
+        [['stop_words' => implode(',', array_map(fn ($n) => "w$n", range(1, 1001)))], 'Stop Words: no more than 1000 entries.'],
     ] as [$change, $message]
 ) {
     [$params, $body] = $save($change);
@@ -780,6 +787,14 @@ $saved = json_decode($params, true);
 check('options: addresses alone, no limit', ["a@stand.invalid\nB@stand.invalid", '0'], [str_replace("\r", '', (string) ($saved['notify_emails'] ?? '')), (string) ($saved['notify_hourly'] ?? '')]);
 $body = $admin->get('administrator/index.php?option=com_config&view=component&component=com_mucronixreviews');
 check('options: the fields of the email', [true, true, true, true, 1], [str_contains($body, 'name="jform[notify]"'), str_contains($body, 'name="jform[notify_groups][]"'), str_contains($body, 'name="jform[notify_emails]"'), str_contains($body, 'Receive System Emails'), preg_match('~<option value="8"\s+selected~', ($save([]))[1])]);
+[$params] = $save(['stop_words' => "Казино, viagra*\n\n *бля* \n", 'stop_words_exceptions' => '*потребл*']);
+$saved = json_decode($params, true);
+check('options: stop words saved as written', ["Казино, viagra*\n\n *бля*", '*потребл*'], [str_replace("\r", '', rtrim((string) ($saved['stop_words'] ?? ''))), $saved['stop_words_exceptions'] ?? null]);
+[$params] = $save(['stop_words' => implode("\n", array_map(fn ($n) => "w$n", range(1, 1000))) . "\n\n,,"]);
+$saved = (string) (json_decode($params, true)['stop_words'] ?? '');
+check('options: 1000 stop words, empty entries not counted', [true, true], [str_starts_with($saved, 'w1'), str_contains($saved, 'w1000')]);
+$body = $admin->get('administrator/index.php?option=com_config&view=component&component=com_mucronixreviews');
+check('options: the fields of the stop words', [true, true, true, true], [str_contains($body, 'name="jform[stop_words]"'), str_contains($body, 'name="jform[stop_words_exceptions]"'), (bool) preg_match('~jform_stop_words-lbl[^>]*>\s*Stop Words</label>~', $body), (bool) preg_match('~jform_stop_words_exceptions-lbl[^>]*>\s*Stop Word Exceptions</label>~', $body)]);
 [$params] = $save(['text_min' => '']);
 check('options: Joomla turns an empty number into the default', '20', (string) (json_decode($params, true)['text_min'] ?? ''));
 [$params] = $save(['text_min' => '3000']);
@@ -803,6 +818,7 @@ run("UPDATE #__extensions SET enabled = 1 WHERE element = 'mucronixreviews' AND 
 require __DIR__ . '/stage2.inc.php';
 require __DIR__ . '/stage3.inc.php';
 require __DIR__ . '/stage5.inc.php';
+require __DIR__ . '/stage6.inc.php';
 
 // ---------------------------------------------------------------- uninstallation
 $wholePackage = one("SELECT extension_id FROM #__extensions WHERE element = 'com_mucronixreviews'");

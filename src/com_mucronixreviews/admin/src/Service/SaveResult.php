@@ -29,6 +29,7 @@ final class SaveResult
      * @param   boolean       $created   Whether it is new
      * @param   integer|null  $previous  The state it had before, null for a new one (since 0.6.0)
      * @param   boolean       $hasLinks  Whether its text holds a link (since 0.6.0)
+     * @param   boolean       $hasStops  Whether its text holds a stop word (since 1.1.0)
      *
      * @since   0.1.0
      */
@@ -37,7 +38,8 @@ final class SaveResult
         public readonly int $state,
         public readonly bool $created,
         public readonly ?int $previous = null,
-        public readonly bool $hasLinks = false
+        public readonly bool $hasLinks = false,
+        public readonly bool $hasStops = false
     ) {
     }
 

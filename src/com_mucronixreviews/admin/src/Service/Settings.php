@@ -152,6 +152,30 @@ final class Settings
     }
 
     /**
+     * The stop words: the entries that can be used, as they are compared.
+     *
+     * @return  string[]
+     *
+     * @since   1.1.0
+     */
+    public function stopWords(): array
+    {
+        return StopWords::compile($this->text('stop_words'));
+    }
+
+    /**
+     * The exceptions to the stop words: the entries that can be used, as they are compared.
+     *
+     * @return  string[]
+     *
+     * @since   1.1.0
+     */
+    public function stopWordExceptions(): array
+    {
+        return StopWords::compile($this->text('stop_words_exceptions'));
+    }
+
+    /**
      * The most addresses of "Additional Addresses"
      *
      * @var    integer
@@ -393,6 +417,22 @@ final class Settings
         $value = $this->params[$name] ?? null;
 
         return \in_array($value, $choices, true) ? $value : $choices[0];
+    }
+
+    /**
+     * Reads a text, empty if it is something else.
+     *
+     * @param   string  $name  The option
+     *
+     * @return  string
+     *
+     * @since   1.1.0
+     */
+    private function text(string $name): string
+    {
+        $value = $this->params[$name] ?? '';
+
+        return \is_string($value) ? $value : '';
     }
 
     /**

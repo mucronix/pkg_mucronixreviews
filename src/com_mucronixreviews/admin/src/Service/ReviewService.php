@@ -731,12 +731,13 @@ class ReviewService
         }
 
         $hasLinks = LinkDetector::containsLink($text);
+        $hasStops = StopWords::contains($text, $settings->stopWords(), $settings->stopWordExceptions());
 
         if ($existing) {
             $changed = $text !== $existing->text;
-            $state   = ModerationRules::stateOfEdited($settings, $existing->state, $changed, $hasLinks);
+            $state   = ModerationRules::stateOfEdited($settings, $existing->state, $changed, $hasLinks, $hasStops);
         } else {
-            $state = ModerationRules::stateOfNew($settings, $text !== '', $hasLinks);
+            $state = ModerationRules::stateOfNew($settings, $text !== '', $hasLinks, $hasStops);
         }
 
         $values = [
@@ -763,7 +764,7 @@ class ReviewService
 
         $this->stats->recalculate($context, $itemId);
 
-        return new SaveResult($id, $state, !$existing, $existing ? (int) $existing->state : null, $hasLinks);
+        return new SaveResult($id, $state, !$existing, $existing ? (int) $existing->state : null, $hasLinks, $hasStops);
     }
 
     /**

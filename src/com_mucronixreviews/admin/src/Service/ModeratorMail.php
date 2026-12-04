@@ -266,6 +266,10 @@ final class ModeratorMail
             $reason .= ' ' . $language->_('COM_MUCRONIXREVIEWS_MAIL_REASON_LINKS');
         }
 
+        if ($result->hasStops) {
+            $reason .= ' ' . $language->_('COM_MUCRONIXREVIEWS_MAIL_REASON_STOP_WORDS');
+        }
+
         // What is stored: with the field of the text off, an edit keeps the earlier text
         $id    = $result->id;
         $query = $this->db->createQuery()

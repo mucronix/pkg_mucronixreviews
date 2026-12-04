@@ -23,6 +23,7 @@ $plugin  = 'plugins/system/mucronixreviews/src/Extension/MucronixReviews.php';
 $codes   = 'plugins/content/mucronixreviews/src/Text/Shortcodes.php';
 $builder = $service . 'SchemaBuilder.php';
 $graphs  = $service . 'SchemaGraph.php';
+$stops   = $service . 'StopWords.php';
 
 return [
     'guest'             => [$review, '!$user || $user->guest || $user->block || $userId < 1 || (int) $user->id !== $userId', 'false'],
@@ -272,5 +273,23 @@ return [
     'fill-leaves-mark'  => [$block, "if (!\$isVisible) {\n                    return '';", "if (!\$isVisible) {\n                    return \$mark[0];"],
     'feed-skip-off'     => [$plugin, "'~' . \$code . '(*SKIP)(*FAIL)|\\{mucronixreviews", "'~\\{mucronixreviews"],
     'schema-note-off'   => ['administrator/components/com_mucronixreviews/config.xml', 'description="COM_MUCRONIXREVIEWS_SCHEMA_GOOGLE_NOTE"', 'description=""'],
+    // Since 1.1.0: stop words, stage6.inc.php; the rules of the options in drive.php
+    'stop-off'          => [$review, '$hasStops = StopWords::contains(', '$hasStops = false && StopWords::contains('],
+    'stop-refuse'       => [$review, "\$hasStops = StopWords::contains(\$text, \$settings->stopWords(), \$settings->stopWordExceptions());\n", "\$hasStops = StopWords::contains(\$text, \$settings->stopWords(), \$settings->stopWordExceptions());\n        if (\$hasStops) {\n            throw new ReviewException('stop_words', 422);\n        }\n"],
+    'stop-new-none'     => [$service . 'ModerationRules.php', "\n            || \$hasStops;", ';'],
+    'stop-edit'         => [$service . 'ModerationRules.php', '$hasLinks) || $hasStops;', '$hasLinks);'],
+    'stop-case'         => [$stops, "mb_strtolower(\$text, 'UTF-8')", 'strtolower($text)'],
+    'stop-regex-u'      => [$stops, "preg_match_all('~' . self::WORD . '+~u'", "preg_match_all('~' . self::WORD . '+~'"],
+    'stop-substring'    => [$stops, "if (isset(\$entries['whole'][\$word])) {", "if (array_filter(array_keys(\$entries['whole']), fn (\$whole) => str_contains(\$word, (string) \$whole))) {"],
+    'stop-start'        => [$stops, 'if (str_starts_with($word, $part)) {', 'if ($word === $part) {'],
+    'stop-yo'           => [$stops, "['ё', \"\\u{2019}\"", "['ж', \"\\u{2019}\""],
+    'stop-apostrophe'   => [$stops, "\"\\u{02BC}\"], ['е'", "\"\\u{02BD}\"], ['е'"],
+    'stop-exception-off' => [$stops, "if (\$word === '' || self::matches(\$word, \$exceptions)) {", "if (\$word === '') {"],
+    'stop-exception-inside' => [$stops, '$exceptions = self::split($exceptions);', "\$exceptions = self::split(array_filter(\$exceptions, fn (\$entry) => !str_starts_with(\$entry, '*')));"],
+    'stop-exception-all' => [$stops, "if (\$word === '' || self::matches(\$word, \$exceptions)) {\n                continue;", "if (\$word === '') {\n                continue;\n            }\n\n            if (self::matches(\$word, \$exceptions)) {\n                return false;"],
+    'stop-mail-reason'  => [$mailer, 'if ($result->hasStops) {', 'if (false) {'],
+    'stop-rule-chars'   => [$rules . 'StopwordsRule.php', 'if (!StopWords::isValid($entry)) {', 'if (false) {'],
+    'stop-rule-max'     => [$rules . 'StopwordsRule.php', '> StopWords::MAX) {', '> 99999) {'],
+    'stop-rule-count'   => [$service . 'StopWords.php', "if (\$entry !== '') {\n                \$entries[] = \$entry;", "if (true) {\n                \$entries[] = \$entry;"],
     'schema-hint-key'   => ['administrator/components/com_mucronixreviews/src/Field/ContextsField.php', "'COM_MUCRONIXREVIEWS_FIELD_SCHEMA_HINT_'", "'COM_MUCRONIXREVIEWS_FIELD_SCHEMA_HINTS_'"],
 ];

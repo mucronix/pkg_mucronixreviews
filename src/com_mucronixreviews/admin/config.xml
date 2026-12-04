@@ -117,6 +117,24 @@
 			<option value="forbid">COM_MUCRONIXREVIEWS_FIELD_LINKS_FORBID</option>
 		</field>
 		<field
+			name="stop_words"
+			type="textarea"
+			label="COM_MUCRONIXREVIEWS_FIELD_STOP_WORDS_LABEL"
+			description="COM_MUCRONIXREVIEWS_FIELD_STOP_WORDS_DESC"
+			rows="4"
+			filter="string"
+			validate="stopwords"
+		/>
+		<field
+			name="stop_words_exceptions"
+			type="textarea"
+			label="COM_MUCRONIXREVIEWS_FIELD_STOP_WORDS_EXCEPTIONS_LABEL"
+			description="COM_MUCRONIXREVIEWS_FIELD_STOP_WORDS_EXCEPTIONS_DESC"
+			rows="3"
+			filter="string"
+			validate="stopwords"
+		/>
+		<field
 			name="daily_limit"
 			type="number"
 			label="COM_MUCRONIXREVIEWS_FIELD_DAILY_LIMIT_LABEL"
