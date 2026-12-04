@@ -10,9 +10,11 @@
 
 \defined('_JEXEC') or die;
 
+use Joomla\CMS\Factory;
 use Joomla\CMS\Installer\InstallerAdapter;
 use Joomla\CMS\Installer\InstallerScriptInterface;
 use Joomla\CMS\Installer\InstallerScriptTrait;
+use Joomla\CMS\Language\Text;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Database\ParameterType;
 use Joomla\DI\Container;
@@ -74,7 +76,7 @@ return new class () implements ServiceProviderInterface {
                     }
 
                     /**
-                     * Looks which of the plugins are there already.
+                     * Refuses an older version over the one installed, looks which of the plugins are there already.
                      *
                      * @param   string            $type     The type of change
                      * @param   InstallerAdapter  $adapter  The adapter calling this method
@@ -87,6 +89,10 @@ return new class () implements ServiceProviderInterface {
                     {
                         // What is discovered has its record before it is installed
                         if ($type === 'install' || $type === 'update') {
+                            if (!$this->isNotOlder($adapter)) {
+                                return false;
+                            }
+
                             $query = $this->db->createQuery()
                                 ->select($this->db->quoteName('folder'))
                                 ->from($this->db->quoteName('#__extensions'))
@@ -124,6 +130,39 @@ return new class () implements ServiceProviderInterface {
                         }
 
                         return $this->removeOutdatedFiles($type, $adapter);
+                    }
+
+                    /**
+                     * Whether the version being installed is not older than the one installed. The check of the core
+                     * (InstallerScriptTrait::checkDowngrade) never finds the manifest of an installed package, so the
+                     * installed version comes from the record of the package, as InstallerScript reads it.
+                     *
+                     * @param   InstallerAdapter  $adapter  The adapter calling this method
+                     *
+                     * @return  boolean
+                     *
+                     * @since   1.1.0
+                     */
+                    private function isNotOlder(InstallerAdapter $adapter): bool
+                    {
+                        $query = $this->db->createQuery()
+                            ->select($this->db->quoteName('manifest_cache'))
+                            ->from($this->db->quoteName('#__extensions'))
+                            ->where($this->db->quoteName('type') . ' = ' . $this->db->quote('package'))
+                            ->where($this->db->quoteName('element') . ' = ' . $this->db->quote('pkg_mucronixreviews'));
+
+                        $cache     = json_decode((string) $this->db->setQuery($query)->loadResult(), true);
+                        $installed = \is_array($cache) && \is_string($cache['version'] ?? null) ? $cache['version'] : '';
+                        $new       = (string) $adapter->getManifest()->version;
+
+                        if ($installed === '' || $new === '' || version_compare($new, $installed, '>=')) {
+                            return true;
+                        }
+
+                        // The core has loaded the strings of this archive (Installer::install)
+                        Factory::getApplication()->enqueueMessage(Text::sprintf('PKG_MUCRONIXREVIEWS_ERROR_DOWNGRADE', $installed, $new), 'error');
+
+                        return false;
                     }
 
                     /**

@@ -88,8 +88,9 @@ foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($src, File
     $part  = explode('/', $path)[0];
     $place = $part . (str_contains($path, '/site/') ? '/site' : '');
 
-    // The menu speaks with the system strings
-    if (preg_match('~^com_\w+/\w+\.xml$~', $path)) {
+    // The menu speaks with the system strings; so does the installer script of the package, the core loads no other
+    // strings of a package (since 1.1.0)
+    if (preg_match('~^com_\w+/\w+\.xml$|^pkg_\w+/script\.php$~', $path)) {
         $place .= '/sys';
     }
 

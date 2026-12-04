@@ -13,6 +13,17 @@ $site    = "$stand/site";
 $package = $argv[2] ?? glob(__DIR__ . '/../../build/pkg_mucronixreviews-*.zip')[0];
 $mutate  = getenv('MUTATE') ?: '';
 
+// A run that stopped without its shutdown (a crash of PHP) leaves its smtp-sink on the port, writing the mail into the
+// folder of its own stand: every check of the mail would turn red for nothing
+$busy = @fsockopen('127.0.0.1', 2526, $errno, $error, 1);
+
+if ($busy) {
+    fclose($busy);
+    $pid = preg_match('~^\s*TCP\s+[\d.]+:2526\s+\S+\s+\S+\s+(\d+)\s*$~m', (string) shell_exec('netstat -ano -p tcp'), $m) ? $m[1] : 'unknown';
+    fwrite(STDERR, "Port 2526 is busy: an smtp-sink of an earlier run is left, PID $pid. Stop it before the run.\n");
+    exit(2);
+}
+
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 $db = new mysqli('127.0.0.1', 'stand', 'stand-only-pass-1', 'stand', 33998);
 $db->set_charset('utf8mb4');
@@ -79,7 +90,8 @@ function breakCopy(): void
 {
     global $site, $mutate, $mutating;
 
-    if (!$mutating) {
+    // Those of the installer script of an older archive are made by stage7.inc.php
+    if (!$mutating || str_starts_with($mutate, 'downgrade-')) {
         return;
     }
 
@@ -794,6 +806,7 @@ check('options: stop words saved as written', ["Казино, viagra*\n\n *бл�
 $saved = (string) (json_decode($params, true)['stop_words'] ?? '');
 check('options: 1000 stop words, empty entries not counted', [true, true], [str_starts_with($saved, 'w1'), str_contains($saved, 'w1000')]);
 $body = $admin->get('administrator/index.php?option=com_config&view=component&component=com_mucronixreviews');
+check('options: the examples of the stop words are code', [true, false], [str_contains($body, '<code>*word*</code>'), str_contains($body, '&lt;code&gt;')]);
 check('options: the fields of the stop words', [true, true, true, true], [str_contains($body, 'name="jform[stop_words]"'), str_contains($body, 'name="jform[stop_words_exceptions]"'), (bool) preg_match('~jform_stop_words-lbl[^>]*>\s*Stop Words</label>~', $body), (bool) preg_match('~jform_stop_words_exceptions-lbl[^>]*>\s*Stop Word Exceptions</label>~', $body)]);
 [$params] = $save(['text_min' => '']);
 check('options: Joomla turns an empty number into the default', '20', (string) (json_decode($params, true)['text_min'] ?? ''));
@@ -819,6 +832,7 @@ require __DIR__ . '/stage2.inc.php';
 require __DIR__ . '/stage3.inc.php';
 require __DIR__ . '/stage5.inc.php';
 require __DIR__ . '/stage6.inc.php';
+require __DIR__ . '/stage7.inc.php';
 
 // ---------------------------------------------------------------- uninstallation
 $wholePackage = one("SELECT extension_id FROM #__extensions WHERE element = 'com_mucronixreviews'");

@@ -290,6 +290,13 @@ return [
     'stop-mail-reason'  => [$mailer, 'if ($result->hasStops) {', 'if (false) {'],
     'stop-rule-chars'   => [$rules . 'StopwordsRule.php', 'if (!StopWords::isValid($entry)) {', 'if (false) {'],
     'stop-rule-max'     => [$rules . 'StopwordsRule.php', '> StopWords::MAX) {', '> 99999) {'],
+    'stop-options-code' => ['administrator/components/com_mucronixreviews/config.xml', 'description="COM_MUCRONIXREVIEWS_FIELD_STOP_WORDS_DESC"', 'description="COM_MUCRONIXREVIEWS_FIELD_LINKS_DESC"'],
     'stop-rule-count'   => [$service . 'StopWords.php', "if (\$entry !== '') {\n                \$entries[] = \$entry;", "if (true) {\n                \$entries[] = \$entry;"],
+    // Since 1.1.0: the installer script of the older archive in stage7.inc.php, not a file of the site
+    'downgrade-off'     => ['script.php', 'if (!$this->isNotOlder($adapter)) {', 'if (false) {'],
+    'downgrade-same'    => ['script.php', "version_compare(\$new, \$installed, '>=')", "version_compare(\$new, \$installed, '>')"],
+    'downgrade-record'  => ['script.php', "\$this->db->quote('package')", "\$this->db->quote('packages')"],
+    'downgrade-key'     => ['script.php', "Text::sprintf('PKG_MUCRONIXREVIEWS_ERROR_DOWNGRADE'", "Text::sprintf('PKG_MUCRONIXREVIEWS_ERROR_DOWNGRADES'"],
+    'downgrade-order'   => ['script.php', 'Text::sprintf(\'PKG_MUCRONIXREVIEWS_ERROR_DOWNGRADE\', $installed, $new)', 'Text::sprintf(\'PKG_MUCRONIXREVIEWS_ERROR_DOWNGRADE\', $new, $installed)'],
     'schema-hint-key'   => ['administrator/components/com_mucronixreviews/src/Field/ContextsField.php', "'COM_MUCRONIXREVIEWS_FIELD_SCHEMA_HINT_'", "'COM_MUCRONIXREVIEWS_FIELD_SCHEMA_HINTS_'"],
 ];
