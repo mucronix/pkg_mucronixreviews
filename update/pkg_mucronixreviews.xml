@@ -30,6 +30,7 @@
 		<downloads>
 			<downloadurl type="full" format="zip">https://github.com/mucronix/pkg_mucronixreviews/releases/download/v1.1.0/pkg_mucronixreviews-1.1.0.zip</downloadurl>
 		</downloads>
+		<sha256>82f844a96898577145c0829b17a3b1e43addd27e3987f8a89f6e5cc2cae10d85</sha256>
 		<tags>
 			<tag>stable</tag>
 		</tags>
