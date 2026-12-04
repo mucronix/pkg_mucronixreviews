@@ -196,8 +196,20 @@ $superSite = (new Client())->login('standadmin');
 run($content('state = 0'));
 $html = page($superSite, $main);
 check('automatic: not in the preview of an unpublished article', [true, 'summary0'], [str_contains($html, 'Text of main'), parts($html)]);
+// The system plugin checks the visitor again and wipes the mark of an object hidden from them; with it off, the mark
+// that is left shows what the content plugin itself decided (since 1.1.0)
+$mark  = '<!--mucronixreviews:block:';
+$marks = Client::$marks; // these pages keep their marks on purpose
+run("UPDATE #__extensions SET enabled = 0 WHERE element = 'mucronixreviews' AND folder = 'system'");
+$hidden = page($superSite, $main);
 run($content('state = 1'));
+$shown = page($superSite, $main);
+check('automatic, the system plugin off: a mark for a published article, none for an unpublished one', [true, true, false], [str_contains($shown, $mark), str_contains($hidden, 'Text of main'), str_contains($hidden, $mark)]);
 run("UPDATE #__extensions SET enabled = 0 WHERE element = 'com_mucronixreviews'");
+$off = page($guest, $main);
+run("UPDATE #__extensions SET enabled = 1 WHERE element = 'mucronixreviews' AND folder = 'system'");
+Client::$marks = $marks;
+check('automatic, the system plugin off: no mark while the component is disabled', [true, false], [str_contains($off, 'Text of main'), str_contains($off, $mark)]);
 check('automatic: nothing while the component is disabled', ['summary0', 200, false], [parts(page($guest, $main)), $guest->status, str_contains($guest->body, 'com_mucronixreviews/')]);
 run("UPDATE #__extensions SET enabled = 1 WHERE element = 'com_mucronixreviews'");
 
@@ -406,6 +418,10 @@ check('shortcode and an example in one paragraph', ['summary1', true], [parts($h
 
 $withText('<p class="x">{mucronixreviews}</p><p>After</p>');
 check('shortcode: no paragraph around the block', 0, preg_match('~<p[^>]*>\s*<section class="mxr-block"~', page($guest, $main)));
+// The shortcode of the article of the page comes back to the address of the article, not to the one asked (since 1.1.0)
+$withText('<p>{mucronixreviews}</p>');
+$raw = page($guest, $main, '&utm=x');
+check('shortcode: comes back to the article itself, foreign parameters are not carried on', [true, $address], [str_contains($raw, '<section class="mxr-block"'), base64_decode(urldecode(preg_match('~mxr-notice"><a href="[^"]*return=([^&"]+)"~', $raw, $m) ? $m[1] : ''))]);
 $withText('<p>Rating: {mucronixreviews summary} here</p>');
 check('shortcode: the summary stays in its sentence', 1, preg_match('~<p>Rating: <span class="mxr-summary"[^>]*>.*?</span>\s* here</p>~s', page($guest, $main)));
 $withText('<p style="color: #999;"><em>{mucronixreviews}</em>&nbsp;</p><p>After</p>');

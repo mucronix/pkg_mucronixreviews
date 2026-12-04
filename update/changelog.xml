@@ -9,6 +9,20 @@
 	<changelog>
 		<element>pkg_mucronixreviews</element>
 		<type>package</type>
+		<version>1.1.0</version>
+		<addition>
+			<item>Stop words: a review with a word of the list goes to moderation in any moderation mode, and its author is not told why. An entry is a whole word, a word that begins so (word*), one that ends so (*word) or any word that holds it (*word*). Upper and lower case are the same, and so are ё and е and the kinds of the Ukrainian apostrophe.</item>
+			<item>Exceptions to the stop words, for the words they catch by mistake. An exception covers one word of the text.</item>
+			<item>The email to the moderators says when the text holds a stop word.</item>
+			<item>An older version of the package is no longer installed over a newer one.</item>
+		</addition>
+		<note>
+			<item>The check of the version is in the installer of 1.1.0 and later. Version 1.0.1 and the earlier ones have none, so they can still be installed over 1.1.0.</item>
+		</note>
+	</changelog>
+	<changelog>
+		<element>pkg_mucronixreviews</element>
+		<type>package</type>
 		<version>1.0.1</version>
 		<fix>
 			<item>A shortcode inside the tags code or pre is an example and stays as it is.</item>

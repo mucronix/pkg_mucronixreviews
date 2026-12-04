@@ -50,6 +50,8 @@ A paragraph that contains only a shortcode is replaced entirely, so no empty par
 
 Reviews waiting for moderation appear in **Components → Mucronix Reviews → Pending**, with the number of pending reviews shown beside the menu item. A moderator can publish or reject a review, mark it as spam, or move it to the trash. Reviews in the trash can be permanently deleted.
 
+**Stop Words** sends a review with a listed word to moderation in any moderation mode, without telling its author why. An entry is a whole word, `word*` (begins so), `*word` (ends so) or `*word*` (holds it); **Stop Word Exceptions** lets innocent words through. The list is empty by default.
+
 **Notify Moderators** sends an email when a review is awaiting moderation. Notifications go to members of the selected groups who are allowed to moderate reviews and have **Receive System Emails** enabled, as well as to up to ten additional addresses. **Most Emails per Hour** limits the number sent. Email text is managed in **System → Mail Templates**. If an email cannot be sent, the review is still saved. When **Logging** is enabled in Global Configuration, the reason is written to the log under the category `com_mucronixreviews`, or when everything is logged.
 
 ## Schema.org
@@ -76,10 +78,6 @@ PowerShell 5.1 or later and PHP 8.3 are required:
     powershell -ExecutionPolicy Bypass -File build.ps1 -Php <path to php>
 
 The build creates `build/pkg_mucronixreviews-<version>.zip`. The same source produces the same archive byte for byte. The checks in `tests/` are not included in the package; see `tests/stand/README.md` for instructions on running them.
-
-## Planned for the next version
-
-Stop words: reviews with words from your list go to moderation instead of being published at once.
 
 ## Support
 

@@ -5,7 +5,7 @@
  * repository: without them in archive/ these checks are skipped, and the output says so.
  */
 
-$older   = ['0.1.0', '0.2.0', '0.3.0', '0.5.2', '1.0.0'];
+$older   = ['0.1.0', '0.2.0', '0.3.0', '0.5.2', '1.0.0', '1.0.1'];
 $missing = array_values(array_filter($older, fn ($v) => !is_file(__DIR__ . "/../../archive/pkg_mucronixreviews-$v.zip")));
 
 if ($missing) {
@@ -84,22 +84,24 @@ options(['keep_data' => 0]);
 remove();
 run('DROP TABLE IF EXISTS #__mucronixreviews_reviews, #__mucronixreviews_stats');
 
-// ---------------------------------------------------------------- an update from 1.0.0, the version released before
-install(__DIR__ . '/../../archive/pkg_mucronixreviews-1.0.0.zip');
-options(['text_min' => '77', 'keep_data' => '1', 'schema_contexts' => ['com_content.article']]);
-run("UPDATE #__extensions SET params = '{\"categories\":[2],\"position\":\"before\",\"show\":\"summary\"}' WHERE element = 'mucronixreviews' AND folder = 'content'");
-run("UPDATE #__extensions SET enabled = 0 WHERE element = 'mucronixreviews' AND folder = 'system'");
-run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, text, state, created) VALUES ('com_test.item', 1, 1, 'old', 5, 'Text', 1, '2026-11-25')");
-$old       = rows('SELECT * FROM #__mucronixreviews_reviews');
-$sites     = fn (): array => rows("SELECT u.location, u.enabled FROM #__update_sites u JOIN #__update_sites_extensions ue USING (update_site_id) JOIN #__extensions e USING (extension_id) WHERE e.element = 'pkg_mucronixreviews'");
-$sitesWere = $sites();
-$out = install($package);
-check('update from 1.0.0: ok', true, str_contains($out, '[OK]'));
-quiet('update from 1.0.0', $out);
-check('update from 1.0.0: data, options, the options of the plugin, the disabled plugin stays', [$old, '77', ['com_content.article'], 'summary', '0'], [rows('SELECT * FROM #__mucronixreviews_reviews'), json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"))->text_min, json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"))->schema_contexts, json_decode(one("SELECT params FROM #__extensions WHERE element = 'mucronixreviews' AND folder = 'content'"))->show ?? null, (string) one("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND folder = 'system'")]);
-check('update from 1.0.0: one update site, the same', [1, $sitesWere], [count($sites()), $sites()]);
-check('update from 1.0.0: the version of the archive, the schema', [preg_replace('~^.*-([0-9.]+)\.zip$~', '$1', $package), '0.6.0'], [json_decode(one("SELECT manifest_cache FROM #__extensions WHERE element = 'pkg_mucronixreviews'"))->version, one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
-run("UPDATE #__extensions SET enabled = 1 WHERE element = 'mucronixreviews' AND folder = 'system'");
-options(['keep_data' => 0]);
-remove();
-run('DROP TABLE IF EXISTS #__mucronixreviews_reviews, #__mucronixreviews_stats, #__mucronixreviews_away');
+// ---------------------------------------------------------------- updates from 1.0.0 and from 1.0.1, the versions released before
+foreach (['1.0.0', '1.0.1'] as $released) {
+    install(__DIR__ . "/../../archive/pkg_mucronixreviews-$released.zip");
+    options(['text_min' => '77', 'keep_data' => '1', 'schema_contexts' => ['com_content.article']]);
+    run("UPDATE #__extensions SET params = '{\"categories\":[2],\"position\":\"before\",\"show\":\"summary\"}' WHERE element = 'mucronixreviews' AND folder = 'content'");
+    run("UPDATE #__extensions SET enabled = 0 WHERE element = 'mucronixreviews' AND folder = 'system'");
+    run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, text, state, created) VALUES ('com_test.item', 1, 1, 'old', 5, 'Text', 1, '2026-11-25')");
+    $old       = rows('SELECT * FROM #__mucronixreviews_reviews');
+    $sites     = fn (): array => rows("SELECT u.location, u.enabled FROM #__update_sites u JOIN #__update_sites_extensions ue USING (update_site_id) JOIN #__extensions e USING (extension_id) WHERE e.element = 'pkg_mucronixreviews'");
+    $sitesWere = $sites();
+    $out = install($package);
+    check("update from $released: ok", true, str_contains($out, '[OK]'));
+    quiet("update from $released", $out);
+    check("update from $released: data, options, the options of the plugin, the disabled plugin stays", [$old, '77', ['com_content.article'], 'summary', '0'], [rows('SELECT * FROM #__mucronixreviews_reviews'), json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"))->text_min, json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"))->schema_contexts, json_decode(one("SELECT params FROM #__extensions WHERE element = 'mucronixreviews' AND folder = 'content'"))->show ?? null, (string) one("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND folder = 'system'")]);
+    check("update from $released: one update site, the same", [1, $sitesWere], [count($sites()), $sites()]);
+    check("update from $released: the version of the archive, the schema", [preg_replace('~^.*-([0-9.]+)\.zip$~', '$1', $package), '0.6.0'], [json_decode(one("SELECT manifest_cache FROM #__extensions WHERE element = 'pkg_mucronixreviews'"))->version, one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
+    run("UPDATE #__extensions SET enabled = 1 WHERE element = 'mucronixreviews' AND folder = 'system'");
+    options(['keep_data' => 0]);
+    remove();
+    run('DROP TABLE IF EXISTS #__mucronixreviews_reviews, #__mucronixreviews_stats, #__mucronixreviews_away');
+}
