@@ -63,7 +63,7 @@ class ReviewModel extends AdminModel
 
         try {
             Factory::getApplication()->bootComponent('com_mucronixreviews')->getReviewService()
-                ->updateReview($id, (string) ($data['rating'] ?? ''), (string) ($data['text'] ?? ''), $state);
+                ->updateReview($id, (string) ($data['rating'] ?? ''), (string) ($data['text'] ?? ''), $state, (array) $data);
         } catch (ReviewException $e) {
             $this->setError($e->getMessage());
 

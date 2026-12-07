@@ -209,7 +209,42 @@ function texts(string $html): array
 }
 
 // ---------------------------------------------------------------- the stand
-$package = glob(__DIR__ . '/../../build/pkg_mucronixreviews-*.zip')[0] ?? exit("no package in build/\n");
+// The messages of the web server are those of this run, not of a run before (a mutation leaves its own)
+@file_put_contents("$stand/php-errors.log", '');
+
+// The mail of the stand goes to smtp-sink.php for the time of the run, a file for every message in <stand>/mail, as
+// drive.php does; configuration.php is given back byte for byte at the end. A sink left on the port by a run that
+// crashed would take the messages into the folder of another stand: then the run does not start
+$busy = @fsockopen('127.0.0.1', 2526, $errno, $error, 1);
+
+if ($busy) {
+    fclose($busy);
+    fwrite(STDERR, "Port 2526 is busy: an smtp-sink of an earlier run is left. Stop it before the run.\n");
+    exit(2);
+}
+
+$confFile = "$site/configuration.php";
+$confWas  = (string) file_get_contents($confFile);
+$mailed   = $confWas;
+
+foreach (['mailonline' => true, 'mailer' => 'smtp', 'smtphost' => '127.0.0.1', 'smtpport' => 2526, 'smtpauth' => false, 'smtpsecure' => 'none'] as $name => $value) {
+    $mailed = preg_replace('~public \$' . $name . ' = .*?;~', 'public $' . $name . ' = ' . var_export($value, true) . ';', $mailed);
+}
+
+@mkdir("$stand/mail");
+array_map('unlink', glob("$stand/mail/*.eml") ?: []);
+@unlink("$stand/mail/refuse");
+$sinkProcess = proc_open([PHP_BINARY, __DIR__ . '/smtp-sink.php', "$stand/mail", '2526'], [['file', 'NUL', 'r'], ['file', 'NUL', 'w'], ['file', 'NUL', 'w']], $sinkPipes);
+register_shutdown_function(function () use ($confFile, $confWas, $stand): void {
+    proc_terminate($GLOBALS['sinkProcess']);
+    file_put_contents($confFile, $confWas);
+    echo 'mail: ', count(glob("$stand/mail/*.eml") ?: []), ' messages caught by the sink; configuration.php given back: ', file_get_contents($confFile) === $confWas ? 'yes' : 'NO', "\n";
+});
+file_put_contents($confFile, $mailed);
+// OPcache looks at a changed file after two seconds
+sleep(3);
+
+$package = glob(__DIR__ . '/../../build/pkg_mucronixreviews-lite-*.zip')[0] ?? exit("no package in build/\n");
 $out     = (string) shell_exec('"' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" extension:install --path="' . realpath($package) . '" 2>&1');
 
 if (!str_contains($out, 'installed successfully')) {
@@ -232,6 +267,11 @@ if ($mutate !== '') {
 
 run("UPDATE #__extensions SET params = '{\"yootheme\":1}' WHERE element = 'mucronixreviews' AND folder = 'system'");
 run("UPDATE #__extensions SET enabled = 1 WHERE element IN ('com_mucronixreviews', 'mucronixreviews')");
+
+// The probe of the checks of 1.2, left by a run that stopped at a red check
+if ($probeId = one("SELECT extension_id FROM #__extensions WHERE element = 'mxrprobe' AND folder = 'mucronixreviews'")) {
+    shell_exec('echo yes| "' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" extension:remove ' . $probeId . ' 2>&1');
+}
 
 foreach (['anna', 'boris', 'vasyl'] as $name) {
     user($name, 2);
@@ -350,6 +390,25 @@ check('list: highest, one', ['anna'], $authors(page($guest, $rated)));
 template([$grid(['order' => 'x'])]);
 check('list: an unknown order is the one of the options', ['boris', 'anna'], $authors(page($guest, $rated)));
 
+// When a moderator changed the text, by the filter of the date; nothing for a review he did not change
+run("UPDATE #__mucronixreviews_reviews SET moderator_modified = '2026-04-04 10:00:00' WHERE context = 'com_content.article' AND item_id = $rated AND username = 'anna'");
+template([['type' => 'grid', 'props' => [], 'children' => [[
+    'type'   => 'grid_item',
+    'props'  => [],
+    'source' => ['query' => ['name' => 'article', 'field' => ['name' => 'mucronixReviews', 'arguments' => []]], 'props' => ['title' => ['name' => 'author'], 'meta' => ['name' => 'moderated', 'filters' => ['date' => 'Y-m-d']]]],
+]]]]);
+$html = page($guest, $rated);
+$metas = [];
+
+foreach (array_slice(explode('<h3 class="el-title', $html), 1) as $card) {
+    preg_match('~^[^>]*>\s*([^<]*?)\s*</h3>~', $card, $title);
+    preg_match('~<div class="el-meta[^"]*">\s*([^<]*?)\s*</div>~', $card, $meta);
+    $metas[$title[1] ?? '?'] = $meta[1] ?? '';
+}
+
+check('list: the date of the moderator, none for the review he did not change', ['boris' => '', 'anna' => '2026-04-04'], $metas);
+run("UPDATE #__mucronixreviews_reviews SET moderator_modified = NULL WHERE context = 'com_content.article' AND item_id = $rated");
+
 // ---------------------------------------------------------------- one block of an article on a page
 run("UPDATE #__content SET introtext = '<p>{mucronixreviews}</p>' WHERE id = $rated");
 template([element(['mode' => 'full']), mapped('content')]);
@@ -401,7 +460,7 @@ $schema = json_decode($admin->get("administrator/index.php?option=com_ajax&p=bui
 $types  = array_column($schema['types'] ?? [], null, 'name');
 $names  = array_column($types['Article']['fields'] ?? [], 'name');
 check('builder: the fields of the article', [true, true, true, true, true, true], array_map(fn ($f) => in_array($f, $names, true), ['mucronixRating', 'mucronixRatingRounded', 'mucronixRatingCount', 'mucronixReviewCount', 'mucronixStars', 'mucronixReviews']));
-check('builder: the type of a review', ['author', 'rating', 'stars', 'text', 'date'], array_column($types['MucronixReview']['fields'] ?? [], 'name'));
+check('builder: the type of a review', ['author', 'rating', 'stars', 'text', 'date', 'moderated'], array_column($types['MucronixReview']['fields'] ?? [], 'name'));
 
 // ---------------------------------------------------------------- Cassiopeia gets no class of UIkit
 run("UPDATE #__template_styles SET home = IF(template = 'cassiopeia', '1', '0') WHERE client_id = 0");
@@ -464,6 +523,124 @@ options(['schema_contexts' => ['com_content.article']]);
 template([['type' => 'text', 'props' => ['content' => '<p>Write <code>{mucronixreviews summary}</code> here</p><pre>{mucronixreviews id=' . $second . '}</pre>']]]);
 $html = page($guest, $rated);
 check('text element: shortcodes in code and pre stay', [true, true, 0], [str_contains($html, '<code>{mucronixreviews summary}</code>'), str_contains($html, '<pre>{mucronixreviews id=' . $second . '}</pre>'), parts($html)['summaries']]);
+
+// ---------------------------------------------------------------- 1.2: the element with an id, one query for a grid
+// The probe of drive.php registers com_probe.page, a type whose object 7 is on every page, as a product on its page
+$probeZip = "$stand/plg_mucronixreviews_mxrprobe.zip";
+@unlink($probeZip);
+$archive = new ZipArchive();
+$archive->open($probeZip, ZipArchive::CREATE);
+
+foreach (['mxrprobe.xml', 'services/provider.php', 'src/Extension/Mxrprobe.php'] as $name) {
+    $archive->addFile(__DIR__ . '/plg_mucronixreviews_mxrprobe/' . $name, $name);
+}
+
+$archive->close();
+check('probe plugin: installed', true, str_contains((string) shell_exec('"' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" extension:install --path="' . realpath($probeZip) . '" 2>&1'), 'installed successfully'));
+run("UPDATE #__extensions SET enabled = 1 WHERE element = 'mxrprobe' AND folder = 'mucronixreviews'");
+sleep(3);
+
+$html = $blog(['mode' => 'summary', 'item_id' => (string) $second]);
+check('element: an id without a type is an article, whatever object the page has', [true, false], [str_contains($html, 'data-mxr-summary="com_content.article.' . $second . '"'), str_contains($html, 'data-mxr-summary="com_probe.page.')]);
+$html = $blog(['mode' => 'summary']);
+check('element: without an id the object of the page', [true, false], [str_contains($html, 'data-mxr-summary="com_probe.page.7"'), str_contains($html, 'data-mxr-summary="com_content.article.')]);
+
+// The places of the block in the element, the names of reviews without an account in the source
+$probeSet = fn (array $params) => run("UPDATE #__extensions SET params = '" . addslashes(json_encode($params)) . "' WHERE element = 'mxrprobe' AND folder = 'mucronixreviews'");
+$probeSet(['places' => 1]);
+$html     = $blog(['mode' => 'full', 'item_id' => (string) $rated]);
+$reviewed = array_map('intval', explode(',', (string) one("SELECT GROUP_CONCAT(id ORDER BY id) FROM #__mucronixreviews_reviews WHERE context = 'com_content.article' AND item_id = $rated AND state = 1")));
+check('element: the places of the block', [true, true, true], [
+    str_contains($html, 'data-probe="summary.after:com_content.article.' . $rated . '"'),
+    count(array_filter($reviewed, fn ($id) => str_contains($html, 'data-probe="review.author:' . $id . '"'))) === count($reviewed),
+    count(array_filter($reviewed, fn ($id) => str_contains($html, 'data-probe="review.after:' . $id . '"'))) === count($reviewed),
+]);
+
+run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, text, state, created) VALUES ('com_content.article', $rated, NULL, 'Guest yoo', 3, 'From a guest', 1, '2026-03-02 12:00:00')");
+recount();
+$probeSet(['sign' => 'Guest yoo']);
+template([$grid([])]);
+check('list: a review without an account goes as the plugin signs it', ['Signed Guest yoo', 'boris', 'anna'], $authors(page($guest, $rated)));
+$probeSet([]);
+check('list: without the plugin, by the stored username', ['Guest yoo', 'boris', 'anna'], $authors(page($guest, $rated)));
+run("DELETE FROM #__mucronixreviews_reviews WHERE username = 'Guest yoo'");
+recount();
+
+$probeId = one("SELECT extension_id FROM #__extensions WHERE element = 'mxrprobe' AND folder = 'mucronixreviews'");
+shell_exec('echo yes| "' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" extension:remove ' . $probeId . ' 2>&1');
+check('probe plugin: removed', '0', (string) one("SELECT COUNT(*) FROM #__extensions WHERE element = 'mxrprobe'"));
+
+// A grid of the articles of a category with the number of ratings of each: one query for their statistics
+$many = [];
+
+for ($n = 1; $n <= 8; $n++) {
+    $many[$n] = (int) (one("SELECT id FROM #__content WHERE alias = 'many-yoo-$n'") ?: article("Many yoo $n", $cat, "<p>Many $n</p>"));
+    run("DELETE FROM #__mucronixreviews_reviews WHERE context = 'com_content.article' AND item_id = {$many[$n]}");
+
+    for ($r = 0; $r < $n % 4; $r++) {
+        run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, state, created) VALUES ('com_content.article', {$many[$n]}, NULL, 'x', 4, 1, NOW())");
+    }
+}
+
+recount();
+templates(['blog' => ['name' => 'Blog', 'type' => 'com_content.category', 'query' => ['catid' => [(string) $cat]], 'layout' => layout([['type' => 'grid', 'props' => [], 'children' => [[
+    'type'   => 'grid_item',
+    'props'  => [],
+    'source' => ['query' => ['name' => 'customArticles', 'arguments' => ['catid' => [(string) $cat], 'limit' => 20, 'order' => 'title', 'order_direction' => 'ASC']], 'props' => ['title' => ['name' => 'title'], 'content' => ['name' => 'mucronixRatingCount']]],
+]]]])]]);
+$root = new mysqli('127.0.0.1', 'root', '', 'mysql', 33998);
+$root->query("SET GLOBAL log_output = 'TABLE'");
+$root->query('TRUNCATE TABLE mysql.general_log');
+$root->query('SET GLOBAL general_log = 1');
+$html = $guest->get("index.php?option=com_content&view=category&layout=blog&id=$cat");
+$root->query('SET GLOBAL general_log = 0');
+$reads = (int) $root->query("SELECT COUNT(*) FROM mysql.general_log WHERE command_type IN ('Query', 'Execute') AND CONVERT(argument USING utf8mb4) LIKE 'SELECT%mucronixreviews_stats%'")->fetch_row()[0];
+$root->query('TRUNCATE TABLE mysql.general_log');
+$root->close();
+preg_match_all('~<h3 class="el-title[^"]*">\s*Many yoo (\d)\s*</h3>.*?<div class="el-content[^"]*">\s*(\d+)\s*</div>~s', $html, $m);
+check('grid: the number of ratings of each article', ['1' => '1', '2' => '2', '3' => '3', '4' => '0', '5' => '1', '6' => '2', '7' => '3', '8' => '0'], array_combine($m[1], $m[2]));
+check('grid: one query for the statistics of all the cards', 1, $reads);
+
+// ---------------------------------------------------------------- 1.1.0 → this version: the pages of YOOtheme Pro the same
+// The way a site goes: 1.1.0 with its data, then the update. The package goes with its data kept, 1.1.0 comes over it
+$released = __DIR__ . '/../../archive/pkg_mucronixreviews-1.1.0.zip';
+
+if (is_file($released)) {
+    $cli = fn (string $command) => (string) shell_exec('"' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" ' . $command . ' 2>&1');
+    options(['keep_data' => '1', 'schema_contexts' => ['com_content.article']]);
+    shell_exec('echo yes| "' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" extension:remove ' . one("SELECT extension_id FROM #__extensions WHERE element = 'pkg_mucronixreviews'") . ' 2>&1');
+    check('1.1.0 over the kept data: installed', [true, '1.1.0'], [str_contains($cli('extension:install --path="' . realpath($released) . '"'), 'installed successfully'), json_decode((string) one("SELECT manifest_cache FROM #__extensions WHERE element = 'pkg_mucronixreviews'"))->version ?? null]);
+    run("UPDATE #__extensions SET enabled = 1 WHERE element IN ('com_mucronixreviews', 'mucronixreviews')");
+    options(['keep_data' => '1', 'schema_contexts' => ['com_content.article']]);
+    sleep(3);
+
+    $pages = [
+        'article: the element, the fields, the list' => function () use ($grid, $guest, $rated): string {
+            template([element(['mode' => 'full']), mapped('mucronixRating'), mapped('mucronixStars'), $grid([])]);
+
+            return page($guest, $rated);
+        },
+        'blog: the block of an article by its id'    => fn () => $blog(['mode' => 'full', 'item_id' => (string) $second]),
+    ];
+    $mask = fn (string $html) => preg_replace(['~\?[0-9a-f]{6,}~', '~name="[0-9a-f]{32}"~', '~"csrf\.token":"[0-9a-f]{32}"~', '~"userInteractionCount":\d+~', '~(Hits: )\d+~'], ['?v', 'name="token"', '"csrf.token":"token"', '"userInteractionCount":0', '${1}0'], $html);
+    $before = array_map(fn ($render) => $mask($render()), $pages);
+
+    check('1.1.0 → this version: updated', true, str_contains($cli('extension:install --path="' . realpath($package) . '"'), 'installed successfully'));
+    sleep(3);
+    $after = array_map(fn ($render) => $mask($render()), $pages);
+
+    foreach ($before as $name => $html) {
+        check("1.1.0 → this version, $name: the same, byte for byte", true, $html === $after[$name] && str_contains($html, 'mxr-'));
+
+        // What differs, for a look: the two pages next to the stand
+        if ($html !== $after[$name]) {
+            file_put_contents("$stand/update-before-" . md5($name) . '.html', $html);
+            file_put_contents("$stand/update-after-" . md5($name) . '.html', $after[$name]);
+        }
+    }
+} else {
+    echo "SKIPPED  1.1.0 → this version: no archive/pkg_mucronixreviews-1.1.0.zip\n";
+}
 
 $log = (string) @file_get_contents("$stand/php-errors.log");
 check('no page kept the mark of a block made after the component', [], array_values(array_unique(Client::$marks)));

@@ -2,12 +2,12 @@
 <extension type="component" method="upgrade">
 	<name>com_mucronixreviews</name>
 	<author>Mucronix</author>
-	<creationDate>2026-12-04</creationDate>
+	<creationDate>2026-12-08</creationDate>
 	<copyright>(C) 2026 Mucronix</copyright>
 	<license>GNU General Public License version 2 or later; see LICENSE.txt</license>
 	<authorEmail>support@mucronix.com</authorEmail>
 	<authorUrl>https://mucronix.com</authorUrl>
-	<version>1.1.0</version>
+	<version>1.2.0</version>
 	<description>COM_MUCRONIXREVIEWS_XML_DESCRIPTION</description>
 	<namespace path="src">Mucronix\Component\MucronixReviews</namespace>
 	<scriptfile>script.php</scriptfile>
@@ -41,7 +41,7 @@
 		<folder>js</folder>
 	</media>
 	<administration>
-		<menu link="option=com_mucronixreviews">COM_MUCRONIXREVIEWS</menu>
+		<menu link="option=com_mucronixreviews">COM_MUCRONIXREVIEWS_MENU</menu>
 		<submenu>
 			<menu link="option=com_mucronixreviews&amp;view=reviews&amp;filter[state]=">COM_MUCRONIXREVIEWS_MENU_REVIEWS</menu>
 			<menu link="option=com_mucronixreviews&amp;view=reviews&amp;filter[state]=0">COM_MUCRONIXREVIEWS_MENU_PENDING</menu>

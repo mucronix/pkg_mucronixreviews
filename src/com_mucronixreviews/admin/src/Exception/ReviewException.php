@@ -29,14 +29,15 @@ class ReviewException extends \RuntimeException
      * @param   string   $reason     The reason, for scripts: "flood". The string of the text ends with it
      * @param   integer  $status     The HTTP status
      * @param   array    $arguments  The values for the text
+     * @param   string   $message    The text itself, instead of that of the reason: one a plugin gave (since 1.2.0)
      *
      * @since   0.1.0
      */
-    public function __construct(private readonly string $reason, int $status, array $arguments = [])
+    public function __construct(private readonly string $reason, int $status, array $arguments = [], string $message = '')
     {
         $key = 'COM_MUCRONIXREVIEWS_ERROR_' . strtoupper($reason);
 
-        parent::__construct($arguments ? Text::sprintf($key, ...$arguments) : Text::_($key), $status);
+        parent::__construct($message !== '' ? $message : ($arguments ? Text::sprintf($key, ...$arguments) : Text::_($key)), $status);
     }
 
     /**

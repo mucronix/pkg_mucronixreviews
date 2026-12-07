@@ -10,7 +10,7 @@
  * Usage: php tests/language-test.php --joomla=<a Joomla 6 site with en-GB, ru-RU and uk-UA, only read>
  */
 
-$src    = __DIR__ . '/../src';
+$src    = __DIR__ . (is_dir(__DIR__ . '/../src') ? '/../src' : '/../build/lite');
 $failed = 0;
 $all    = [];
 
@@ -294,14 +294,19 @@ foreach ($files as $tag => $byFile) {
 
 // The glossary of the project, section 12 of TZ: it, not the translations of Joomla or YOOtheme, names these (since 0.6.2)
 $glossary = [
-    'plg_content_mucronixreviews/language/{L}/plg_content_mucronixreviews.ini'     => ['PLG_CONTENT_MUCRONIXREVIEWS' => ['en-GB' => 'Content - Mucronix Reviews', 'ru-RU' => 'Контент - Mucronix Reviews', 'uk-UA' => 'Контент. Mucronix Reviews']],
-    'plg_content_mucronixreviews/language/{L}/plg_content_mucronixreviews.sys.ini' => ['PLG_CONTENT_MUCRONIXREVIEWS' => ['en-GB' => 'Content - Mucronix Reviews', 'ru-RU' => 'Контент - Mucronix Reviews', 'uk-UA' => 'Контент. Mucronix Reviews']],
+    'plg_content_mucronixreviews/language/{L}/plg_content_mucronixreviews.ini'     => ['PLG_CONTENT_MUCRONIXREVIEWS' => ['en-GB' => 'Content - Mucronix Reviews Lite', 'ru-RU' => 'Контент - Mucronix Reviews Lite', 'uk-UA' => 'Контент. Mucronix Reviews Lite']],
+    'plg_content_mucronixreviews/language/{L}/plg_content_mucronixreviews.sys.ini' => ['PLG_CONTENT_MUCRONIXREVIEWS' => ['en-GB' => 'Content - Mucronix Reviews Lite', 'ru-RU' => 'Контент - Mucronix Reviews Lite', 'uk-UA' => 'Контент. Mucronix Reviews Lite']],
     'plg_system_mucronixreviews/language/{L}/plg_system_mucronixreviews.ini'       => [
-        'PLG_SYSTEM_MUCRONIXREVIEWS'                   => ['en-GB' => 'System - Mucronix Reviews', 'ru-RU' => 'Система - Mucronix Reviews', 'uk-UA' => 'Система. Mucronix Reviews'],
+        'PLG_SYSTEM_MUCRONIXREVIEWS'                   => ['en-GB' => 'System - Mucronix Reviews Lite', 'ru-RU' => 'Система - Mucronix Reviews Lite', 'uk-UA' => 'Система. Mucronix Reviews Lite'],
         'PLG_SYSTEM_MUCRONIXREVIEWS_ELEMENT_TAB_CONTENT' => ['en-GB' => 'Content', 'ru-RU' => 'Контент', 'uk-UA' => 'Контент'],
     ],
-    'plg_system_mucronixreviews/language/{L}/plg_system_mucronixreviews.sys.ini'   => ['PLG_SYSTEM_MUCRONIXREVIEWS' => ['en-GB' => 'System - Mucronix Reviews', 'ru-RU' => 'Система - Mucronix Reviews', 'uk-UA' => 'Система. Mucronix Reviews']],
-    'com_mucronixreviews/admin/language/{L}/com_mucronixreviews.ini'               => ['COM_MUCRONIXREVIEWS_TO_SPAM' => ['en-GB' => 'Mark as Spam', 'ru-RU' => 'В спам', 'uk-UA' => 'В спам']],
+    'plg_system_mucronixreviews/language/{L}/plg_system_mucronixreviews.sys.ini'   => ['PLG_SYSTEM_MUCRONIXREVIEWS' => ['en-GB' => 'System - Mucronix Reviews Lite', 'ru-RU' => 'Система - Mucronix Reviews Lite', 'uk-UA' => 'Система. Mucronix Reviews Lite']],
+    'com_mucronixreviews/admin/language/{L}/com_mucronixreviews.ini'               => ['COM_MUCRONIXREVIEWS' => ['en-GB' => 'Mucronix Reviews Lite', 'ru-RU' => 'Mucronix Reviews Lite', 'uk-UA' => 'Mucronix Reviews Lite'], 'COM_MUCRONIXREVIEWS_TO_SPAM' => ['en-GB' => 'Mark as Spam', 'ru-RU' => 'В спам', 'uk-UA' => 'В спам']],
+    // The names of the edition (TZ 18.7.11): the package and the component; the item of the menu Components keeps
+    // the name of the product, without the edition
+    'com_mucronixreviews/admin/language/{L}/com_mucronixreviews.sys.ini'           => ['COM_MUCRONIXREVIEWS' => ['en-GB' => 'Mucronix Reviews Lite', 'ru-RU' => 'Mucronix Reviews Lite', 'uk-UA' => 'Mucronix Reviews Lite'], 'COM_MUCRONIXREVIEWS_MENU' => ['en-GB' => 'Mucronix Reviews', 'ru-RU' => 'Mucronix Reviews', 'uk-UA' => 'Mucronix Reviews']],
+    'pkg_mucronixreviews/language/{L}/pkg_mucronixreviews.ini'                     => ['PKG_MUCRONIXREVIEWS' => ['en-GB' => 'Mucronix Reviews Lite', 'ru-RU' => 'Mucronix Reviews Lite', 'uk-UA' => 'Mucronix Reviews Lite']],
+    'pkg_mucronixreviews/language/{L}/pkg_mucronixreviews.sys.ini'                 => ['PKG_MUCRONIXREVIEWS' => ['en-GB' => 'Mucronix Reviews Lite', 'ru-RU' => 'Mucronix Reviews Lite', 'uk-UA' => 'Mucronix Reviews Lite']],
 ];
 
 foreach ($glossary as $pattern => $keys) {

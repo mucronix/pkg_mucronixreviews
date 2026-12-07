@@ -49,6 +49,10 @@ $this->getDocument()->getWebAssetManager()
                     <dt><?php echo Text::_('COM_MUCRONIXREVIEWS_CHANGED_BY_AUTHOR'); ?></dt>
                     <dd><?php echo HTMLHelper::_('date', $this->item->modified, Text::_('DATE_FORMAT_LC5')); ?></dd>
                 <?php endif; ?>
+                <?php if (!empty($this->item->moderator_modified)) : ?>
+                    <dt><?php echo Text::_('COM_MUCRONIXREVIEWS_CHANGED_BY_MODERATOR'); ?></dt>
+                    <dd><?php echo HTMLHelper::_('date', $this->item->moderator_modified, Text::_('DATE_FORMAT_LC5')); ?></dd>
+                <?php endif; ?>
                 <dt><?php echo Text::_('JGRID_HEADING_ID'); ?></dt>
                 <dd><?php echo (int) $this->item->id; ?></dd>
             </dl>

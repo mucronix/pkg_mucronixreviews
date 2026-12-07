@@ -14,6 +14,7 @@ use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\PluginHelper;
 use Joomla\CMS\User\User;
 use Joomla\Event\DispatcherInterface;
+use Mucronix\Component\MucronixReviews\Administrator\Context\CanonicalContextInterface;
 use Mucronix\Component\MucronixReviews\Administrator\Context\ContextHandlerInterface;
 use Mucronix\Component\MucronixReviews\Administrator\Context\ViewableContextInterface;
 use Mucronix\Component\MucronixReviews\Administrator\Event\RegisterContextsEvent;
@@ -44,6 +45,14 @@ class ContextRegistry
      * @since  0.2.0
      */
     private array $described = [];
+
+    /**
+     * The canonical ids asked for, by type and id
+     *
+     * @var    integer[]
+     * @since  1.2.0
+     */
+    private array $canonical = [];
 
     /**
      * Constructor
@@ -92,6 +101,35 @@ class ContextRegistry
     public function getHandler(string $context): ?ContextHandlerInterface
     {
         return $this->getHandlers()[$context] ?? null;
+    }
+
+    /**
+     * Returns the id under which the reviews of an object are kept.
+     *
+     * @param   string   $context  The name of the type
+     * @param   integer  $itemId   The id of the object
+     *
+     * @return  integer  The id itself if the type has no canonical ids or gives none
+     *
+     * @since   1.2.0
+     */
+    public function canonical(string $context, int $itemId): int
+    {
+        $handler = $this->getHandler($context);
+
+        if ($itemId < 1 || !$handler instanceof CanonicalContextInterface) {
+            return $itemId;
+        }
+
+        $key = $context . '.' . $itemId;
+
+        if (!isset($this->canonical[$key])) {
+            $canonical = $handler->getCanonicalItemId($itemId);
+
+            $this->canonical[$key] = $canonical > 0 ? $canonical : $itemId;
+        }
+
+        return $this->canonical[$key];
     }
 
     /**

@@ -45,35 +45,47 @@ class StatsTable
     }
 
     /**
-     * Reads the statistics of an object.
+     * Reads the statistics of objects of a type with one query.
      *
-     * @param   string   $context  The type of the object
-     * @param   integer  $itemId   The id of the object
+     * @param   string     $context  The type of the objects
+     * @param   integer[]  $itemIds  The ids of the objects
      *
-     * @return  object  With zeros if there are no reviews. The average is the exact one, not rounded for display.
+     * @return  object[]  By id, with zeros for an object without reviews. The average is the exact one, not rounded for display.
      *
-     * @since   0.1.0
+     * @since   1.2.0
      */
-    public function read(string $context, int $itemId): object
+    public function readMany(string $context, array $itemIds): array
     {
-        $query = $this->db->createQuery()
-            ->select($this->db->quoteName([...self::COUNTS, 'rating_average']))
-            ->from($this->db->quoteName('#__mucronixreviews_stats'))
-            ->where($this->db->quoteName('context') . ' = :context')
-            ->where($this->db->quoteName('item_id') . ' = :itemId')
-            ->bind(':context', $context)
-            ->bind(':itemId', $itemId, ParameterType::INTEGER);
+        $rows = [];
+        $ids  = array_values(array_filter($itemIds, static fn (int $id): bool => $id > 0));
 
-        $row   = $this->db->setQuery($query)->loadObject();
-        $stats = (object) ['context' => $context, 'item_id' => $itemId];
+        if ($ids) {
+            $query = $this->db->createQuery()
+                ->select($this->db->quoteName(['item_id', ...self::COUNTS, 'rating_average']))
+                ->from($this->db->quoteName('#__mucronixreviews_stats'))
+                ->where($this->db->quoteName('context') . ' = :context')
+                ->whereIn($this->db->quoteName('item_id'), $ids)
+                ->bind(':context', $context);
 
-        foreach (self::COUNTS as $column) {
-            $stats->$column = (int) ($row->$column ?? 0);
+            $rows = $this->db->setQuery($query)->loadObjectList('item_id');
         }
 
-        $stats->rating_average = (float) ($row->rating_average ?? 0);
+        $result = [];
 
-        return $stats;
+        foreach ($itemIds as $itemId) {
+            $row   = $rows[$itemId] ?? null;
+            $stats = (object) ['context' => $context, 'item_id' => $itemId];
+
+            foreach (self::COUNTS as $column) {
+                $stats->$column = (int) ($row->$column ?? 0);
+            }
+
+            $stats->rating_average = (float) ($row->rating_average ?? 0);
+
+            $result[$itemId] = $stats;
+        }
+
+        return $result;
     }
 
     /**

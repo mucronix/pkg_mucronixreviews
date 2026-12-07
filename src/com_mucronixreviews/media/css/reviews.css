@@ -303,6 +303,12 @@
   margin: 0.4em 0 0;
 }
 
+.mxr-review__moderated {
+  margin: 0.4em 0 0;
+  font-size: 0.875em;
+  opacity: var(--mxr-muted-opacity, 0.8);
+}
+
 .mxr-review__text {
   overflow-wrap: anywhere;
 }

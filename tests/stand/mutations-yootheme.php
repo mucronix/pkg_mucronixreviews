@@ -46,4 +46,9 @@ return [
     'yoo-defer-off'     => ['plugins/content/mucronixreviews/src/Extension/MucronixReviews.php', '->placeBlock(ArticleContext::NAME, $itemId, ', '->renderBlock(ArticleContext::NAME, $itemId, '],
     'yoo-fill-off'      => [$plugin, "if (!str_contains(\$html, '<!--mucronixreviews:block:')) {", 'if (true) {'],
     'yoo-code-skip'     => ['plugins/content/mucronixreviews/src/Text/Shortcodes.php', "'~' . self::CODE_EXAMPLE . '|' . self::CODE . '|<(?<close>", "'~' . self::CODE . '|<(?<close>"],
+    'yoo-element-id'    => [$yoo . 'Element.php', "if (\$context === '' && \$itemId > 0) {
+            // An id without a type", "if (\$context === '' && \$itemId > 0 && !array_filter(\$handlers, fn (\$h) => \$h->getPageItemId() > 0)) {
+            // An id without a type"],
+    'yoo-stats-batch'   => [$yoo . 'SourceListener.php', " || !class_exists(\YOOtheme\GraphQL\Deferred::class)", ' || true'],
+    'yoo-moderated'     => [$yoo . 'SourceListener.php', "'moderated' => (string) \$review->moderator_modified,", "'moderated' => '',"],
 ];

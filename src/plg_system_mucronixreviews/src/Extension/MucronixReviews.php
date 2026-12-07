@@ -18,6 +18,7 @@ use Joomla\CMS\Event\User\AfterDeleteEvent;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\CMSPlugin;
+use Joomla\CMS\Plugin\PluginHelper;
 use Joomla\CMS\Uri\Uri;
 use Joomla\Event\Priority;
 use Joomla\Event\SubscriberInterface;
@@ -58,7 +59,9 @@ final class MucronixReviews extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * Loads the module for YOOtheme Pro, if YOOtheme Pro has started on this request and the integration is on.
+     * Loads the plugins of the group mucronixreviews, the integrations, early enough for every event of the request:
+     * before the route and the component (since 1.2.0). Without such plugins the group is empty.
+     * Then loads the module for YOOtheme Pro, if YOOtheme Pro has started on this request and the integration is on.
      * Without YOOtheme Pro nothing is loaded.
      *
      * @return  void
@@ -67,6 +70,13 @@ final class MucronixReviews extends CMSPlugin implements SubscriberInterface
      */
     public function onAfterInitialise(): void
     {
+        $app = $this->getApplication();
+
+        if ($app->isClient('site') || $app->isClient('administrator') || $app->isClient('api')) {
+            // The dispatcher of the application, the one the types of objects are registered with: loaded once
+            PluginHelper::importPlugin('mucronixreviews', null, true, $app->getDispatcher());
+        }
+
         if (!$this->params->get('yootheme', 1) || !class_exists(\YOOtheme\Application::class, false)) {
             return;
         }

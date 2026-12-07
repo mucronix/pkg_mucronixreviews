@@ -137,6 +137,17 @@ if (is_file($released)) {
 // Back to the package of the run, then the older archive over it: the same version, allowed
 install($package);
 check('downgrade: the package of the run again', $all($current), $versions());
+
+// The last release has the check of its own: it refuses to go over the version of the run, a development one too
+$lastRelease = __DIR__ . '/../../archive/pkg_mucronixreviews-1.1.0.zip';
+
+if (is_file($lastRelease)) {
+    $out = install($lastRelease);
+    check("downgrade: 1.1.0 over $current refused, the versions stay", [false, $all($current)], [str_contains($out, '[OK]'), $versions()]);
+} else {
+    echo "SKIPPED  1.1.0 over the version of the run: no archive/pkg_mucronixreviews-1.1.0.zip
+";
+}
 $out = install($olderZip);
 check("downgrade: $current over $current is allowed", [true, $all($current)], [str_contains($out, '[OK]'), $versions()]);
 wipe();

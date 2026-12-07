@@ -3,18 +3,19 @@
 	<name>pkg_mucronixreviews</name>
 	<packagename>mucronixreviews</packagename>
 	<author>Mucronix</author>
-	<creationDate>2026-12-04</creationDate>
+	<creationDate>2026-12-08</creationDate>
 	<copyright>(C) 2026 Mucronix</copyright>
 	<license>GNU General Public License version 2 or later; see LICENSE.txt</license>
 	<authorEmail>support@mucronix.com</authorEmail>
 	<authorUrl>https://mucronix.com</authorUrl>
-	<version>1.1.0</version>
+	<version>1.2.0</version>
+	<edition>lite</edition>
 	<description>PKG_MUCRONIXREVIEWS_XML_DESCRIPTION</description>
 	<scriptfile>script.php</scriptfile>
 	<blockChildUninstall>true</blockChildUninstall>
 	<changelogurl>https://raw.githubusercontent.com/mucronix/pkg_mucronixreviews/main/update/changelog.xml</changelogurl>
 	<updateservers>
-		<server type="extension" priority="1" name="Mucronix Reviews">https://raw.githubusercontent.com/mucronix/pkg_mucronixreviews/main/update/pkg_mucronixreviews.xml</server>
+		<server type="extension" priority="1" name="Mucronix Reviews Lite">https://raw.githubusercontent.com/mucronix/pkg_mucronixreviews/main/update/pkg_mucronixreviews.xml</server>
 	</updateservers>
 	<files folder="packages">
 		<file type="component" id="com_mucronixreviews">com_mucronixreviews.zip</file>

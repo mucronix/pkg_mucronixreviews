@@ -10,7 +10,7 @@
  */
 
 $dir  = rtrim($argv[1] ?? exit("the folder of the stand\n"), '/\\');
-$zip  = $argv[2] ?? glob(__DIR__ . '/../../build/pkg_mucronixreviews-*.zip')[0] ?? exit("no package in build/\n");
+$zip  = $argv[2] ?? glob(__DIR__ . '/../../build/pkg_mucronixreviews-lite-*.zip')[0] ?? exit("no package in build/\n");
 $site = "$dir/site";
 $db = new mysqli('127.0.0.1', 'stand', 'stand-only-pass-1', 'stand', 33998);
 $failed = $passed = 0;
@@ -54,7 +54,7 @@ $out = install();
 check('install: ok, no PHP message', [true, true], [str_contains($out, '[OK]'), quiet($out)]);
 check('install: the version of the package and its parts', [$version, $version, $version, $version], array_map(fn ($r) => json_decode($r['manifest_cache'])->version, rows("SELECT manifest_cache FROM #__extensions WHERE element IN ('pkg_mucronixreviews', 'com_mucronixreviews', 'mucronixreviews') ORDER BY type, folder")));
 check('install: both plugins enabled', ['1', '1'], array_column(rows("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND type = 'plugin'"), 'enabled'));
-check('install: two tables, schema 0.6.0', [2, '0.6.0'], [count(array_diff(tables(), $tables0)), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
+check('install: two tables, schema 1.2.0', [2, '1.2.0'], [count(array_diff(tables(), $tables0)), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
 check('install: one update site, the one of GitHub', ['https://raw.githubusercontent.com/mucronix/pkg_mucronixreviews/main/update/pkg_mucronixreviews.xml'], array_column(rows("SELECT location FROM #__update_sites WHERE location LIKE '%mucronixreviews%'"), 'location'));
 check('install: the site works', 200, home());
 if (getenv('BREAK') === 'file') { file_put_contents("$site/media/leftover.txt", 'x'); }
@@ -75,7 +75,7 @@ check('uninstall, keep: the site works', 200, home());
 $out = install();
 check('install over: ok, no PHP message', [true, true], [str_contains($out, '[OK]'), quiet($out)]);
 check('install over: the data', $data, rows('SELECT * FROM #__mucronixreviews_reviews'));
-check('install over: schema 0.6.0, plugins enabled', ['0.6.0', ['1', '1']], [one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), array_column(rows("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND type = 'plugin'"), 'enabled')]);
+check('install over: schema 1.2.0, plugins enabled', ['1.2.0', ['1', '1']], [one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), array_column(rows("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND type = 'plugin'"), 'enabled')]);
 check('install over: one update site, the templates of the emails, the menu', [1, 2, 4], [ours()['update_sites'], ours()['mail'], ours()['menu']]);
 check('install over: the site works', 200, home());
 

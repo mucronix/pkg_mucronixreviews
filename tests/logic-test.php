@@ -9,7 +9,8 @@
 
 \define('_JEXEC', 1);
 
-$service = __DIR__ . '/../src/com_mucronixreviews/admin/src/Service/';
+$tree    = __DIR__ . (is_dir(__DIR__ . '/../src') ? '/../src' : '/../build/lite');
+$service = $tree . '/com_mucronixreviews/admin/src/Service/';
 
 require $service . 'Settings.php';
 require $service . 'LinkDetector.php';
@@ -19,7 +20,7 @@ require $service . 'ModerationRules.php';
 require $service . 'SchemaGraph.php';
 require $service . 'SaveResult.php';
 require $service . 'ModeratorMail.php';
-require __DIR__ . '/../src/plg_content_mucronixreviews/src/Text/Shortcodes.php';
+require $tree . '/plg_content_mucronixreviews/src/Text/Shortcodes.php';
 
 use Mucronix\Component\MucronixReviews\Administrator\Service\LinkDetector;
 use Mucronix\Component\MucronixReviews\Administrator\Service\ModerationRules;

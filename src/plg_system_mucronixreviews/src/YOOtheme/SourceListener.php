@@ -33,6 +33,15 @@ final class SourceListener
     private const GROUP = 'Mucronix Reviews';
 
     /**
+     * The objects whose statistics are still to be read, by type: the cards of a grid wait for each other and are read
+     * with one query
+     *
+     * @var    array
+     * @since  1.2.0
+     */
+    private static array $waiting = [];
+
+    /**
      * Adds the fields to the types.
      *
      * @param   object  $source  The source of YOOtheme Pro
@@ -59,7 +68,8 @@ final class SourceListener
     }
 
     /**
-     * The value of a field of an object.
+     * The value of a field of an object. Those of the statistics come deferred, when YOOtheme Pro can wait for them: all
+     * the objects asked for so far are read at once.
      *
      * @param   object  $item  The object of YOOtheme Pro
      * @param   array   $args  context and value from the field, the arguments the builder sets
@@ -78,6 +88,36 @@ final class SourceListener
             return null;
         }
 
+        if (($args['value'] ?? '') === 'reviews' || !class_exists(\YOOtheme\GraphQL\Deferred::class)) {
+            return self::value($context, $itemId, $args);
+        }
+
+        self::$waiting[$context][$itemId] = true;
+
+        return new \YOOtheme\GraphQL\Deferred(static function () use ($context, $itemId, $args): mixed {
+            if (!empty(self::$waiting[$context])) {
+                Objects::component()->getReviewService()->getStatsMany($context, array_keys(self::$waiting[$context]));
+
+                self::$waiting[$context] = [];
+            }
+
+            return self::value($context, $itemId, $args);
+        });
+    }
+
+    /**
+     * The value of a field of an object that can be seen.
+     *
+     * @param   string   $context  The type of the object
+     * @param   integer  $itemId   The id of the object
+     * @param   array    $args     value from the field, the arguments the builder sets
+     *
+     * @return  mixed
+     *
+     * @since   1.2.0
+     */
+    private static function value(string $context, int $itemId, array $args): mixed
+    {
         $component = Objects::component();
         $reviews   = $component->getReviewService();
         $stats     = $reviews->getStats($context, $itemId);
@@ -100,7 +140,7 @@ final class SourceListener
      * @param   integer  $itemId   The id of the object
      * @param   array    $args     limit, order, text_only
      *
-     * @return  object[]  author, rating, stars, text (HTML, escaped), date
+     * @return  object[]  id, author, rating, stars, text (HTML, escaped), date, moderated
      *
      * @since   0.5.0
      */
@@ -124,11 +164,15 @@ final class SourceListener
         foreach ($component->getReviewService()->getReviews($context, $itemId, $options) as $review) {
             $rating = (int) $review->rating;
             $list[] = (object) [
+                // For the fields plugins add to the type (since 1.2.0)
+                'id'     => (int) $review->id,
                 'author' => (string) $review->author,
                 'rating' => $rating,
                 'stars'  => $renderer->renderRating($rating),
                 'text'   => nl2br(htmlspecialchars((string) $review->text, ENT_QUOTES, 'UTF-8'), false),
                 'date'   => (string) $review->created,
+                // When a moderator changed the text, empty if never (since 1.2.0)
+                'moderated' => (string) $review->moderator_modified,
             ];
         }
 
@@ -214,6 +258,7 @@ final class SourceListener
                 'stars'  => $field('String', 'PLG_SYSTEM_MUCRONIXREVIEWS_FIELD_STARS_OF_REVIEW'),
                 'text'   => $field('String', 'PLG_SYSTEM_MUCRONIXREVIEWS_FIELD_TEXT'),
                 'date'   => $field('String', 'PLG_SYSTEM_MUCRONIXREVIEWS_FIELD_DATE', ['metadata' => ['filters' => ['date']]]),
+                'moderated' => $field('String', 'PLG_SYSTEM_MUCRONIXREVIEWS_FIELD_MODERATED', ['metadata' => ['filters' => ['date']]]),
             ],
             'metadata' => ['type' => true, 'label' => Text::_('PLG_SYSTEM_MUCRONIXREVIEWS_FIELD_REVIEW')],
         ];

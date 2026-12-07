@@ -9,6 +9,22 @@
 	<changelog>
 		<element>pkg_mucronixreviews</element>
 		<type>package</type>
+		<version>1.2.0</version>
+		<addition>
+			<item>"Changed by a moderator" with the date under the text of a review whose text a moderator has changed in the administrator area. A change of only the rating or the status adds no mark, and the mark goes when the author changes the text again. The edit form of a review shows the date, and in YOOtheme Pro a review has the field "Changed by a Moderator".</item>
+			<item>For developers: entry points for integrations. Events of a review, of the right to review and of the names of authors without an account; places for HTML in the block, under the summary, after the author and under the text of a review; methods of the service for the statistics of many objects, sorting by rating, moving and importing reviews and the reply to a review. The plugins of the group mucronixreviews are loaded early in every request.</item>
+		</addition>
+		<change>
+			<item>The element "Mucronix Reviews" with an object ID and no type of object shows the article with this ID on any page, as the shortcode does.</item>
+			<item>The rating fields of YOOtheme Pro read the statistics of all the items of a grid with one query.</item>
+		</change>
+		<note>
+			<item>If the layout review.php is overridden in the template, the mark and the new places of a review appear only after the override is updated from the new layout.</item>
+		</note>
+	</changelog>
+	<changelog>
+		<element>pkg_mucronixreviews</element>
+		<type>package</type>
 		<version>1.1.0</version>
 		<addition>
 			<item>Stop words: a review with a word of the list goes to moderation in any moderation mode, and its author is not told why. An entry is a whole word, a word that begins so (word*), one that ends so (*word) or any word that holds it (*word*). Upper and lower case are the same, and so are ё and е and the kinds of the Ukrainian apostrophe.</item>

@@ -107,7 +107,7 @@ $states    = $this->rowStates();
                             </td>
                             <td class="small text-break d-none d-md-table-cell">
                                 <?php echo $this->escape($item->author); ?>
-                                <?php if (!$item->account_id) : ?>
+                                <?php if (!$item->account_id && empty($item->named)) : ?>
                                     <div class="text-muted"><?php echo Text::_('COM_MUCRONIXREVIEWS_ACCOUNT_DELETED'); ?></div>
                                 <?php endif; ?>
                             </td>

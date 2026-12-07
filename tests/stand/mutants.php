@@ -31,7 +31,7 @@ foreach ($names as $name) {
 
     // The checks of one stage are quicker. What they let through gets the whole run
     $place = array_search($name, $all, true);
-    $stage = str_starts_with($name, 'downgrade-') ? '7' : null;
+    $stage = str_starts_with($name, 'downgrade-') ? '7' : (str_starts_with($name, 'h12-') ? '8' : (str_starts_with($name, 'edition-') ? '10' : null));
     $stage ??= (str_starts_with($name, 'stop-rule') || str_starts_with($name, 'stop-options')) ? '' : (str_starts_with($name, 'stop-') ? '6' : null);
     $stage ??= str_starts_with($name, 'mail-') ? '5' : (str_starts_with($name, 'uninstall') || $place < array_search('list-escape-title', $all, true) ? '' : ($place < array_search('avail-state', $all, true) ? '2' : '3'));
 

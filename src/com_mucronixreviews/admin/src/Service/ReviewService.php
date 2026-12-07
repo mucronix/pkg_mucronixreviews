@@ -19,8 +19,15 @@ use Joomla\Database\DatabaseInterface;
 use Joomla\Database\ParameterType;
 use Joomla\Database\QueryInterface;
 use Joomla\Event\DispatcherInterface;
+use Joomla\Event\Event;
 use Joomla\Utilities\ArrayHelper;
 use Mucronix\Component\MucronixReviews\Administrator\Event\AfterChangeEvent;
+use Mucronix\Component\MucronixReviews\Administrator\Event\AfterDeleteEvent;
+use Mucronix\Component\MucronixReviews\Administrator\Event\AfterReplyEvent;
+use Mucronix\Component\MucronixReviews\Administrator\Event\AfterSaveEvent;
+use Mucronix\Component\MucronixReviews\Administrator\Event\AuthorNamesEvent;
+use Mucronix\Component\MucronixReviews\Administrator\Event\BlockPlaceEvent;
+use Mucronix\Component\MucronixReviews\Administrator\Event\CanReviewEvent;
 use Mucronix\Component\MucronixReviews\Administrator\Exception\ReviewException;
 
 // phpcs:disable PSR1.Files.SideEffects
@@ -71,6 +78,38 @@ class ReviewService
      * @since  0.1.0
      */
     private readonly StatsTable $stats;
+
+    /**
+     * The statistics read in this request, by type and canonical id
+     *
+     * @var    object[]
+     * @since  1.2.0
+     */
+    private array $statsRead = [];
+
+    /**
+     * The aliases of the statistics joined to queries of others, with their types
+     *
+     * @var    string[]
+     * @since  1.2.0
+     */
+    private array $joined = [];
+
+    /**
+     * The average rating of all the objects of a type, by type
+     *
+     * @var    float[]
+     * @since  1.2.0
+     */
+    private array $typeAverage = [];
+
+    /**
+     * What is told to the plugins once the transaction of a change is committed
+     *
+     * @var    callable[]
+     * @since  1.2.0
+     */
+    private array $afterCommit = [];
 
     /**
      * Constructor
@@ -138,7 +177,41 @@ class ReviewService
      */
     public function getStats(string $context, int $itemId): object
     {
-        return $this->stats->read($context, $itemId);
+        return $this->getStatsMany($context, [$itemId])[$itemId];
+    }
+
+    /**
+     * Returns the stored statistics of several objects of a type with one query. What was read stays for the rest of
+     * the request, until a change.
+     *
+     * @param   string     $context  The type of the objects
+     * @param   integer[]  $itemIds  The ids of the objects
+     *
+     * @return  object[]  By the ids that were asked for
+     *
+     * @since   1.2.0
+     */
+    public function getStatsMany(string $context, array $itemIds): array
+    {
+        $canonical = [];
+
+        foreach (array_unique(ArrayHelper::toInteger($itemIds)) as $itemId) {
+            $canonical[$itemId] = $this->contexts->canonical($context, $itemId);
+        }
+
+        $missing = array_values(array_filter(array_unique($canonical), fn (int $id): bool => !isset($this->statsRead[$context . '.' . $id])));
+
+        foreach ($this->stats->readMany($context, $missing) as $itemId => $stats) {
+            $this->statsRead[$context . '.' . $itemId] = $stats;
+        }
+
+        $result = [];
+
+        foreach ($canonical as $itemId => $id) {
+            $result[$itemId] = clone $this->statsRead[$context . '.' . $id];
+        }
+
+        return $result;
     }
 
     /**
@@ -154,6 +227,7 @@ class ReviewService
      */
     public function getReviews(string $context, int $itemId, array $options = []): array
     {
+        $itemId   = $this->contexts->canonical($context, $itemId);
         $settings = $this->getSettings();
         $state    = ModerationRules::PUBLISHED;
         $limit    = max(1, (int) ($options['limit'] ?? $settings->listLimit()));
@@ -162,7 +236,7 @@ class ReviewService
         $order    = $orders[$options['order'] ?? ''] ?? $orders[$settings->listOrder()];
 
         $query = $this->db->createQuery()
-            ->select($this->db->quoteName(['r.id', 'r.context', 'r.item_id', 'r.user_id', 'r.rating', 'r.text', 'r.created', 'r.modified']))
+            ->select($this->db->quoteName(['r.id', 'r.context', 'r.item_id', 'r.user_id', 'r.rating', 'r.text', 'r.created', 'r.modified', 'r.moderator_modified']))
             ->select('COALESCE(' . $this->db->quoteName('u.username') . ', ' . $this->db->quoteName('r.username') . ') AS ' . $this->db->quoteName('author'))
             ->from($this->db->quoteName('#__mucronixreviews_reviews', 'r'))
             ->join('LEFT', $this->db->quoteName('#__users', 'u'), $this->db->quoteName('u.id') . ' = ' . $this->db->quoteName('r.user_id'))
@@ -179,7 +253,102 @@ class ReviewService
             $query->where($this->db->quoteName('r.text') . " <> ''");
         }
 
-        return $this->db->setQuery($query)->loadObjectList();
+        $reviews = $this->db->setQuery($query)->loadObjectList();
+
+        $this->nameAuthors($reviews);
+
+        return $reviews;
+    }
+
+    /**
+     * Signs the reviews without an account as the plugins say: one event for the list. The others keep their author.
+     *
+     * @param   object[]  $reviews  The reviews: id, context, item_id, user_id, username or author. author is set.
+     *
+     * @return  integer[]  The ids of the reviews a plugin has signed
+     *
+     * @since   1.2.0
+     */
+    public function nameAuthors(array $reviews): array
+    {
+        $unsigned = [];
+
+        foreach ($reviews as $review) {
+            if ($review->user_id === null && (int) $review->id > 0) {
+                $unsigned[(int) $review->id] = (object) [
+                    'id'       => (int) $review->id,
+                    'context'  => (string) $review->context,
+                    'item_id'  => (int) $review->item_id,
+                    'username' => (string) ($review->username ?? $review->author ?? ''),
+                ];
+            }
+        }
+
+        if (!$unsigned) {
+            return [];
+        }
+
+        $event = new AuthorNamesEvent($unsigned);
+
+        if (!$this->tell($event)) {
+            return [];
+        }
+
+        $names = $event->getNames();
+
+        foreach ($reviews as $review) {
+            if ($review->user_id === null && isset($names[(int) $review->id])) {
+                $review->author = $names[(int) $review->id];
+            }
+        }
+
+        return array_keys($names);
+    }
+
+    /**
+     * Asks the plugins whether a user may review an object, after the object is known to be available to the user.
+     *
+     * @param   string   $context  The type of the object
+     * @param   integer  $itemId   The id of the object, as the page has it
+     * @param   User     $user     The user, logged in
+     *
+     * @return  string|null  Null if the user may; otherwise why not, plain text
+     *
+     * @since   1.2.0
+     */
+    public function refusalOf(string $context, int $itemId, User $user): ?string
+    {
+        // The plugins of the group are loaded with the types
+        $this->contexts->getHandlers();
+
+        $event = new CanReviewEvent($context, $itemId, $user);
+
+        $this->dispatcher->dispatch(CanReviewEvent::NAME, $event);
+
+        if (!$event->isDenied()) {
+            return null;
+        }
+
+        return $event->getReason() !== '' ? $event->getReason() : (new ReviewException('denied', 403))->getMessage();
+    }
+
+    /**
+     * Returns what the plugins put into a place of the block.
+     *
+     * @param   string       $place    summary.after, review.author or review.after
+     * @param   string       $context  The type of the object
+     * @param   integer      $itemId   The id of the object
+     * @param   object|null  $review   The review, for the places of a review
+     *
+     * @return  string  HTML; empty if nothing, or if a plugin failed
+     *
+     * @since   1.2.0
+     */
+    public function placeHtml(string $place, string $context, int $itemId, ?object $review = null): string
+    {
+        $event = new BlockPlaceEvent($place, $context, $itemId, $review);
+
+        return $this->tell($event) ? $event->getHtml() : '';
     }
 
     /**
@@ -194,6 +363,22 @@ class ReviewService
      * @since   0.1.0
      */
     public function getUserReview(string $context, int $itemId, int $userId): ?object
+    {
+        return $this->userReview($context, $this->contexts->canonical($context, $itemId), $userId);
+    }
+
+    /**
+     * Returns the review a user has left under an id as it is stored.
+     *
+     * @param   string   $context  The type of the object
+     * @param   integer  $itemId   The stored id of the object
+     * @param   integer  $userId   The id of the user
+     *
+     * @return  object|null
+     *
+     * @since   1.2.0
+     */
+    private function userReview(string $context, int $itemId, int $userId): ?object
     {
         if ($userId < 1) {
             return null;
@@ -246,7 +431,10 @@ class ReviewService
 
         $this->requireToken();
         $this->requireObject($context, $itemId, $user);
+        $this->requireAllowed($context, $itemId, $user);
 
+        // Asked with the id of the page, kept under the canonical one
+        $itemId = $this->contexts->canonical($context, $itemId);
         $rating = $this->checkRating($rating);
         $text   = $this->cleanText($text, $settings);
 
@@ -261,6 +449,8 @@ class ReviewService
 
         // After the transaction: the review is there whatever becomes of the email
         (new ModeratorMail($this->db, $this->contexts, $settings))->send($result, $context, $itemId, $userId, $rating);
+
+        $this->tell(new AfterSaveEvent($this->row($result->id), $result->created, $result->previous, 'site'));
 
         return $result;
     }
@@ -300,6 +490,7 @@ class ReviewService
      * @param   integer|string  $rating  The stars, 1 to 5
      * @param   string          $text    The text
      * @param   integer|null    $state   The state, null to leave it as it is
+     * @param   array           $data    The data of the form, for the plugins: onMucronixReviewsAfterSave (since 1.2.0)
      *
      * @return  void
      *
@@ -308,7 +499,7 @@ class ReviewService
      *
      * @since   0.2.0
      */
-    public function updateReview(int $id, int|string $rating, string $text, ?int $state = null): void
+    public function updateReview(int $id, int|string $rating, string $text, ?int $state = null, array $data = []): void
     {
         if ($state !== null && !\in_array($state, ModerationRules::STATES, true)) {
             throw new \InvalidArgumentException('Not a state of a review: ' . $state);
@@ -325,13 +516,22 @@ class ReviewService
 
         $this->change(
             $this->contextsOf($objects),
-            function () use ($id, $rating, $text, $state, $objects): void {
+            function () use ($id, $rating, $text, $state, $objects, $data): void {
                 $this->lockObjects($objects);
+
+                $before              = $this->row($id);
+                $previous            = (int) $before->state;
+                $this->afterCommit[] = fn () => $this->tell(new AfterSaveEvent($this->row($id), false, $previous, 'admin', $data));
 
                 $values = [
                     'rating' => [$rating, ParameterType::INTEGER],
                     'text'   => [$text === '' ? null : $text, $text === '' ? ParameterType::NULL : ParameterType::STRING],
                 ];
+
+                // The text is no longer all the author's: the readers are told (since 1.2.0)
+                if ($text !== (string) $before->text) {
+                    $values['moderator_modified'] = [Factory::getDate()->toSql(), ParameterType::STRING];
+                }
 
                 if ($state !== null) {
                     $values['state'] = [$state, ParameterType::INTEGER];
@@ -385,7 +585,8 @@ class ReviewService
             $this->db->createQuery()
                 ->delete($this->db->quoteName('#__mucronixreviews_reviews'))
                 ->where($this->db->quoteName('state') . ' = :state')
-                ->bind(':state', $state, ParameterType::INTEGER)
+                ->bind(':state', $state, ParameterType::INTEGER),
+            true
         );
     }
 
@@ -400,7 +601,7 @@ class ReviewService
      */
     public function deleteReviews(array $ids): int
     {
-        return $this->changeByIds($ids, $this->db->createQuery()->delete($this->db->quoteName('#__mucronixreviews_reviews')));
+        return $this->changeByIds($ids, $this->db->createQuery()->delete($this->db->quoteName('#__mucronixreviews_reviews')), true);
     }
 
     /**
@@ -420,6 +621,8 @@ class ReviewService
             function () use ($context, $itemId): int {
                 $this->stats->lock($context, $itemId);
 
+                $this->afterCommit[] = $this->deleted($this->rows($this->whereItem($this->db->createQuery(), $context, $itemId)));
+
                 $query = $this->db->createQuery()
                     ->delete($this->db->quoteName('#__mucronixreviews_reviews'))
                     ->where($this->db->quoteName('context') . ' = :context')
@@ -436,6 +639,452 @@ class ReviewService
                 return $deleted;
             }
         );
+    }
+
+    /**
+     * Moves the reviews of one object to another of its type, the statistics of both recalculated. A user who has
+     * reviewed both keeps the later review, the other goes. The reviews of deleted accounts all move.
+     *
+     * @param   string   $context  The type of the objects
+     * @param   integer  $fromId   The object the reviews leave
+     * @param   integer  $toId     The object they come to
+     *
+     * @return  array  moved: how many reviews have moved, dropped: how many went for a later one of their author
+     *
+     * @throws  \InvalidArgumentException  If the ids are not two objects
+     *
+     * @since   1.2.0
+     */
+    public function moveReviews(string $context, int $fromId, int $toId): array
+    {
+        if ($fromId < 1 || $toId < 1 || $fromId === $toId) {
+            throw new \InvalidArgumentException('Not two objects: ' . $fromId . ', ' . $toId);
+        }
+
+        return $this->change(
+            [$context],
+            function () use ($context, $fromId, $toId): array {
+                // In the order of the locks
+                $this->stats->lock($context, min($fromId, $toId));
+                $this->stats->lock($context, max($fromId, $toId));
+
+                $when  = 'COALESCE(%1$s.' . $this->db->quoteName('modified') . ', %1$s.' . $this->db->quoteName('created') . ')';
+                $query = $this->db->createQuery()
+                    ->select($this->db->quoteName(['f.id', 't.id'], ['from_id', 'to_id']))
+                    ->select('(' . \sprintf($when, 'f') . ' > ' . \sprintf($when, 't') . ') AS ' . $this->db->quoteName('from_later'))
+                    ->from($this->db->quoteName('#__mucronixreviews_reviews', 'f'))
+                    ->join(
+                        'INNER',
+                        $this->db->quoteName('#__mucronixreviews_reviews', 't'),
+                        $this->db->quoteName('t.context') . ' = ' . $this->db->quoteName('f.context')
+                        . ' AND ' . $this->db->quoteName('t.user_id') . ' = ' . $this->db->quoteName('f.user_id')
+                        . ' AND ' . $this->db->quoteName('t.item_id') . ' = :toId'
+                    )
+                    ->where($this->db->quoteName('f.context') . ' = :context')
+                    ->where($this->db->quoteName('f.item_id') . ' = :fromId')
+                    ->bind(':context', $context)
+                    ->bind(':fromId', $fromId, ParameterType::INTEGER)
+                    ->bind(':toId', $toId, ParameterType::INTEGER);
+
+                $dropped = [];
+
+                // The same moment: the review already there stays
+                foreach ($this->db->setQuery($query)->loadObjectList() as $pair) {
+                    $dropped[] = (int) ($pair->from_later ? $pair->to_id : $pair->from_id);
+                }
+
+                if ($dropped) {
+                    $this->afterCommit[] = $this->deleted($this->rows($this->db->createQuery()->whereIn($this->db->quoteName('id'), $dropped)));
+
+                    $this->db->setQuery(
+                        $this->db->createQuery()
+                            ->delete($this->db->quoteName('#__mucronixreviews_reviews'))
+                            ->whereIn($this->db->quoteName('id'), $dropped)
+                    )->execute();
+                }
+
+                $leaving             = $this->rows($this->whereItem($this->db->createQuery(), $context, $fromId));
+                $this->afterCommit[] = function () use ($leaving): void {
+                    foreach ($leaving as $review) {
+                        $this->tell(new AfterSaveEvent($this->row($review->id) ?? $review, false, $review->state, 'move'));
+                    }
+                };
+
+                $query = $this->db->createQuery()
+                    ->update($this->db->quoteName('#__mucronixreviews_reviews'))
+                    ->set($this->db->quoteName('item_id') . ' = :toId')
+                    ->where($this->db->quoteName('context') . ' = :context')
+                    ->where($this->db->quoteName('item_id') . ' = :fromId')
+                    ->bind(':toId', $toId, ParameterType::INTEGER)
+                    ->bind(':context', $context)
+                    ->bind(':fromId', $fromId, ParameterType::INTEGER);
+
+                $this->db->setQuery($query)->execute();
+
+                $moved = $this->db->getAffectedRows();
+
+                $this->stats->recalculate($context, $toId);
+                $this->stats->delete($context, $fromId);
+
+                return ['moved' => $moved, 'dropped' => \count($dropped)];
+            }
+        );
+    }
+
+    /**
+     * Joins the statistics of a type to a query of somebody else, one row of statistics for one row of the query.
+     * Objects without statistics get NULL.
+     *
+     * @param   QueryInterface  $query    The query
+     * @param   string          $context  The type of the objects
+     * @param   string          $idExpr   The SQL expression of the stored (canonical) id of the object in the query
+     *
+     * @return  string  The alias of the statistics, for orderByRating()
+     *
+     * @since   1.2.0
+     */
+    public function joinStats(QueryInterface $query, string $context, string $idExpr): string
+    {
+        $alias = 'mxr_stats_' . (\count($this->joined) + 1);
+
+        $this->joined[$alias] = $context;
+
+        $query->join(
+            'LEFT',
+            $this->db->quoteName('#__mucronixreviews_stats', $alias),
+            $this->db->quoteName($alias . '.context') . ' = :' . $alias . '_context'
+            . ' AND ' . $this->db->quoteName($alias . '.item_id') . ' = ' . $idExpr
+        )->bind(':' . $alias . '_context', $this->joined[$alias]);
+
+        return $alias;
+    }
+
+    /**
+     * Orders a query by the statistics joined with joinStats(). Objects without ratings come last either way.
+     * average: by the average, then by the number of ratings. weighted: by the Bayesian average, where an object
+     * starts with $weight ratings of the average of all the objects of its type, so that one rating of 5 does not
+     * come before fifty of 4.
+     *
+     * @param   QueryInterface  $query      The query
+     * @param   string          $alias      What joinStats() returned
+     * @param   string          $direction  ASC or DESC
+     * @param   string          $mode       average or weighted
+     * @param   integer         $weight     For weighted: how many ratings of the average an object starts with
+     *
+     * @return  void
+     *
+     * @throws  \InvalidArgumentException  If an argument is not one of those
+     *
+     * @since   1.2.0
+     */
+    public function orderByRating(QueryInterface $query, string $alias, string $direction = 'DESC', string $mode = 'average', int $weight = 0): void
+    {
+        $direction = strtoupper($direction);
+
+        if (!isset($this->joined[$alias]) || !\in_array($direction, ['ASC', 'DESC'], true) || !\in_array($mode, ['average', 'weighted'], true) || ($mode === 'weighted' && $weight < 1)) {
+            throw new \InvalidArgumentException('Not an order by rating: ' . $alias . ' ' . $direction . ' ' . $mode . ' ' . $weight);
+        }
+
+        $count = 'COALESCE(' . $this->db->quoteName($alias . '.rating_count') . ', 0)';
+        $sum   = 'COALESCE(' . $this->db->quoteName($alias . '.rating_sum') . ', 0)';
+
+        $value = $mode === 'average'
+            ? 'COALESCE(' . $this->db->quoteName($alias . '.rating_average') . ', 0)'
+            : '((' . number_format($this->typeAverage($this->joined[$alias]) * $weight, 6, '.', '') . ' + ' . $sum . ') / (' . $weight . ' + ' . $count . '))';
+
+        $query->order(['CASE WHEN ' . $count . ' = 0 THEN 1 ELSE 0 END', $value . ' ' . $direction, $count . ' DESC']);
+    }
+
+    /**
+     * Returns the average rating of all the objects of a type.
+     *
+     * @param   string  $context  The type
+     *
+     * @return  float
+     *
+     * @since   1.2.0
+     */
+    private function typeAverage(string $context): float
+    {
+        if (!isset($this->typeAverage[$context])) {
+            $query = $this->db->createQuery()
+                ->select('COALESCE(SUM(' . $this->db->quoteName('rating_sum') . ') / NULLIF(SUM(' . $this->db->quoteName('rating_count') . '), 0), 0)')
+                ->from($this->db->quoteName('#__mucronixreviews_stats'))
+                ->where($this->db->quoteName('context') . ' = :context')
+                ->bind(':context', $context);
+
+            $this->typeAverage[$context] = (float) $this->db->setQuery($query)->loadResult();
+        }
+
+        return $this->typeAverage[$context];
+    }
+
+    /**
+     * Saves the reply of a moderator to a review. Checked here, so no caller can leave it out: the user who is logged
+     * in, with the right to change the state of reviews, and the token of the session. The text is plain, its tags go.
+     * The reply is not shown by this component.
+     *
+     * @param   integer  $reviewId  The id of the review
+     * @param   integer  $userId    The id of the moderator: the user who is logged in
+     * @param   string   $text      The text as it was sent
+     *
+     * @return  void
+     *
+     * @throws  ReviewException  If the reply is refused
+     *
+     * @since   1.2.0
+     */
+    public function saveReply(int $reviewId, int $userId, string $text): void
+    {
+        $this->requireModerator($userId);
+        $this->requireToken();
+
+        $limit = Settings::TEXT_LIMIT;
+        $text  = $this->plainText($text, $limit);
+
+        if ($text === '') {
+            throw new ReviewException('reply_required', 422);
+        }
+
+        $review = $this->requireReview($reviewId);
+
+        $this->change(
+            [$review->context],
+            function () use ($reviewId, $text, $review): void {
+                $isFirst = (string) $review->reply === '';
+                $values  = ['reply' => [$text, ParameterType::STRING]];
+
+                // The date of the reply is that of the first one
+                if ($isFirst) {
+                    $values['reply_created'] = [Factory::getDate()->toSql(), ParameterType::STRING];
+                }
+
+                $this->update($reviewId, $values);
+
+                $this->afterCommit[] = fn () => $this->tell(new AfterReplyEvent($this->row($reviewId), $isFirst));
+            }
+        );
+    }
+
+    /**
+     * Deletes the reply to a review, with the same checks as saveReply().
+     *
+     * @param   integer  $reviewId  The id of the review
+     * @param   integer  $userId    The id of the moderator: the user who is logged in
+     *
+     * @return  void
+     *
+     * @throws  ReviewException  If it is refused
+     *
+     * @since   1.2.0
+     */
+    public function deleteReply(int $reviewId, int $userId): void
+    {
+        $this->requireModerator($userId);
+        $this->requireToken();
+
+        $review = $this->requireReview($reviewId);
+
+        $this->change(
+            [$review->context],
+            fn () => $this->update($reviewId, ['reply' => [null, ParameterType::NULL], 'reply_created' => [null, ParameterType::NULL]])
+        );
+    }
+
+    /**
+     * Imports reviews of another extension. None of the checks of an author: neither login nor token, limit, pause,
+     * groups, links, stop words or moderation. The rights are checked by the caller. The object need not be available:
+     * an archived one gets its old reviews. A user who has a review of the object keeps the later one, by the date.
+     * One transaction; the statistics of every object are recalculated once.
+     *
+     * A row: item_id; user_id, an account, or null; username, kept for a review without an account; rating, 1 to 5;
+     * text; created, the date in UTC, not in the future; state, published if left out.
+     *
+     * @param   string  $context  The type of the objects
+     * @param   array   $rows     The rows, arrays or objects
+     *
+     * @return  array[]  By the keys of the rows: id (null if skipped), result (added, replaced, skipped) and reason
+     *                   (item, user, rating, text_long, date, state, older; empty unless skipped)
+     *
+     * @throws  ReviewException  If nobody has registered the type
+     *
+     * @since   1.2.0
+     */
+    public function importReviews(string $context, array $rows): array
+    {
+        $this->contexts->getHandler($context) ?? throw new ReviewException('context', 404, []);
+
+        $now     = Factory::getDate()->toUnix();
+        $results = [];
+        $ready   = [];
+
+        foreach ($rows as $key => $row) {
+            $row = $this->importRow($context, (array) $row, $now);
+
+            if (\is_string($row)) {
+                $results[$key] = ['id' => null, 'result' => 'skipped', 'reason' => $row];
+            } else {
+                $ready[$key] = $row;
+            }
+        }
+
+        // The accounts, with their usernames
+        $userIds  = array_values(array_unique(array_filter(array_column($ready, 'user_id'))));
+        $accounts = [];
+
+        if ($userIds) {
+            $query = $this->db->createQuery()
+                ->select($this->db->quoteName(['id', 'username']))
+                ->from($this->db->quoteName('#__users'))
+                ->whereIn($this->db->quoteName('id'), $userIds);
+
+            $accounts = $this->db->setQuery($query)->loadAssocList('id', 'username');
+        }
+
+        foreach ($ready as $key => $row) {
+            if ($row['user_id'] !== null && !isset($accounts[$row['user_id']])) {
+                $results[$key] = ['id' => null, 'result' => 'skipped', 'reason' => 'user'];
+
+                unset($ready[$key]);
+            }
+        }
+
+        if ($ready) {
+            $this->change(
+                [$context],
+                function () use ($context, $ready, $accounts, &$results): void {
+                    $items = array_unique(array_column($ready, 'item_id'));
+
+                    // In the order of the locks
+                    sort($items);
+
+                    foreach ($items as $itemId) {
+                        $this->stats->lock($context, $itemId);
+                    }
+
+                    foreach ($ready as $key => $row) {
+                        $results[$key] = $this->importOne($context, $row, $accounts);
+                    }
+
+                    foreach ($items as $itemId) {
+                        $this->stats->recalculate($context, $itemId);
+                    }
+                }
+            );
+        }
+
+        // In the order of the rows
+        return array_replace(array_fill_keys(array_keys($rows), null), $results);
+    }
+
+    /**
+     * Checks a row of an import.
+     *
+     * @param   string   $context  The type of the objects
+     * @param   array    $row      The row
+     * @param   integer  $now      The time
+     *
+     * @return  array|string  The row ready to write, or why it is skipped
+     *
+     * @since   1.2.0
+     */
+    private function importRow(string $context, array $row, int $now): array|string
+    {
+        $itemId = (int) ($row['item_id'] ?? 0);
+        $userId = (int) ($row['user_id'] ?? 0);
+        $state  = (int) ($row['state'] ?? ModerationRules::PUBLISHED);
+        $states = ModerationRules::STATES;
+        $limit  = Settings::TEXT_LIMIT;
+
+        if ($itemId < 1 || $itemId > self::MAX_ID) {
+            return 'item';
+        }
+
+        try {
+            $rating = $this->checkRating((string) ($row['rating'] ?? ''));
+        } catch (ReviewException $e) {
+            return 'rating';
+        }
+
+        try {
+            $text = $this->plainText((string) ($row['text'] ?? ''), $limit);
+        } catch (ReviewException $e) {
+            return 'text_long';
+        }
+
+        try {
+            $created = trim((string) ($row['created'] ?? '')) !== '' ? Factory::getDate((string) $row['created']) : null;
+        } catch (\Throwable $e) {
+            $created = null;
+        }
+
+        if ($created === null || $created->toUnix() > $now) {
+            return 'date';
+        }
+
+        if (!\in_array($state, $states, true)) {
+            return 'state';
+        }
+
+        return [
+            'item_id'  => $this->contexts->canonical($context, $itemId),
+            'user_id'  => $userId > 0 ? $userId : null,
+            'username' => mb_substr(trim((string) ($row['username'] ?? '')), 0, 150),
+            'rating'   => $rating,
+            'text'     => $text,
+            'created'  => $created->toSql(),
+            'state'    => $state,
+        ];
+    }
+
+    /**
+     * Writes a row of an import. Runs in its transaction.
+     *
+     * @param   string    $context   The type of the object
+     * @param   array     $row       The row, checked
+     * @param   string[]  $accounts  The usernames of the accounts, by id
+     *
+     * @return  array  id, result, reason
+     *
+     * @since   1.2.0
+     */
+    private function importOne(string $context, array $row, array $accounts): array
+    {
+        $values = [
+            'username' => [$row['user_id'] !== null ? $accounts[$row['user_id']] : $row['username'], ParameterType::STRING],
+            'rating'   => [$row['rating'], ParameterType::INTEGER],
+            'text'     => [$row['text'] === '' ? null : $row['text'], $row['text'] === '' ? ParameterType::NULL : ParameterType::STRING],
+            'state'    => [$row['state'], ParameterType::INTEGER],
+            'created'  => [$row['created'], ParameterType::STRING],
+        ];
+
+        $existing = $row['user_id'] !== null ? $this->userReview($context, $row['item_id'], $row['user_id']) : null;
+
+        if ($existing) {
+            // The later review stays; the same moment keeps the one already there
+            if ($row['created'] <= ($existing->modified ?? $existing->created)) {
+                return ['id' => $existing->id, 'result' => 'skipped', 'reason' => 'older'];
+            }
+
+            $this->update($existing->id, $values + ['modified' => [null, ParameterType::NULL], 'moderator_modified' => [null, ParameterType::NULL]]);
+
+            $id       = $existing->id;
+            $previous = $existing->state;
+        } else {
+            $id = $this->insert(
+                $values + [
+                    'context' => [$context, ParameterType::STRING],
+                    'item_id' => [$row['item_id'], ParameterType::INTEGER],
+                    'user_id' => [$row['user_id'], $row['user_id'] === null ? ParameterType::NULL : ParameterType::INTEGER],
+                ]
+            );
+
+            $previous = null;
+        }
+
+        $this->afterCommit[] = fn () => $this->tell(new AfterSaveEvent($this->row($id), $previous === null, $previous, 'import'));
+
+        return ['id' => $id, 'result' => $existing ? 'replaced' : 'added', 'reason' => ''];
     }
 
     /**
@@ -467,6 +1116,8 @@ class ReviewService
                 $query = $this->db->createQuery();
 
                 if ($delete) {
+                    $this->afterCommit[] = $this->deleted($this->rows($this->whereUser($this->db->createQuery(), $userId)));
+
                     $query->delete($this->db->quoteName('#__mucronixreviews_reviews'));
                 } else {
                     $query->update($this->db->quoteName('#__mucronixreviews_reviews'))
@@ -713,7 +1364,7 @@ class ReviewService
         $this->stats->lock($context, $itemId);
 
         $now      = Factory::getDate();
-        $existing = $this->getUserReview($context, $itemId, $userId);
+        $existing = $this->userReview($context, $itemId, $userId);
 
         if ($existing && !$settings->allowEdit()) {
             throw new ReviewException('edit', 403);
@@ -749,6 +1400,11 @@ class ReviewService
 
         if ($existing) {
             $id = $existing->id;
+
+            // A text of the author again: the mark of a moderator goes (since 1.2.0)
+            if ($changed) {
+                $values['moderator_modified'] = [null, ParameterType::NULL];
+            }
 
             $this->update($id, $values + ['modified' => [$now->toSql(), ParameterType::STRING]]);
         } else {
@@ -912,14 +1568,15 @@ class ReviewService
     /**
      * Changes reviews by their ids and recalculates their objects.
      *
-     * @param   integer[]       $ids    The ids
-     * @param   QueryInterface  $query  The change, without its conditions
+     * @param   integer[]       $ids       The ids
+     * @param   QueryInterface  $query     The change, without its conditions
+     * @param   boolean         $deleting  Whether the change deletes: the plugins are told what is gone (since 1.2.0)
      *
      * @return  integer  How many reviews have changed
      *
      * @since   0.1.0
      */
-    private function changeByIds(array $ids, QueryInterface $query): int
+    private function changeByIds(array $ids, QueryInterface $query, bool $deleting = false): int
     {
         $ids = array_values(array_unique(array_filter(ArrayHelper::toInteger($ids), static fn (int $id): bool => $id > 0)));
 
@@ -931,8 +1588,12 @@ class ReviewService
 
         return $this->change(
             $this->contextsOf($objects),
-            function () use ($ids, $query, $objects): int {
+            function () use ($ids, $query, $objects, $deleting): int {
                 $this->lockObjects($objects);
+
+                if ($deleting) {
+                    $this->afterCommit[] = $this->deleted($this->rows($this->db->createQuery()->whereIn($this->db->quoteName('id'), $ids)));
+                }
 
                 $this->db->setQuery($query->whereIn($this->db->quoteName('id'), $ids))->execute();
 
@@ -1049,6 +1710,184 @@ class ReviewService
     }
 
     /**
+     * Asks the plugins whether the user may review the object.
+     *
+     * @param   string   $context  The type of the object
+     * @param   integer  $itemId   The id of the object, as the page has it
+     * @param   User     $user     The user
+     *
+     * @return  void
+     *
+     * @throws  ReviewException  With the reason the plugin gave
+     *
+     * @since   1.2.0
+     */
+    private function requireAllowed(string $context, int $itemId, User $user): void
+    {
+        $refusal = $this->refusalOf($context, $itemId, $user);
+
+        if ($refusal !== null) {
+            throw new ReviewException('denied', 403, [], $refusal);
+        }
+    }
+
+    /**
+     * Checks that the moderator is the user who is logged in, with the right to change the state of reviews.
+     *
+     * @param   integer  $userId  The id of the moderator
+     *
+     * @return  void
+     *
+     * @throws  ReviewException
+     *
+     * @since   1.2.0
+     */
+    private function requireModerator(int $userId): void
+    {
+        $user     = Factory::getApplication()->getIdentity();
+        $loggedIn = $user && !$user->guest && !$user->block && $userId > 0 && $userId === (int) $user->id;
+
+        if (!$loggedIn) {
+            throw new ReviewException('login', 401);
+        }
+
+        if (!$user->authorise('core.edit.state', 'com_mucronixreviews')) {
+            throw new ReviewException('moderate', 403);
+        }
+    }
+
+    /**
+     * Reads a review that has to be there.
+     *
+     * @param   integer  $id  The id
+     *
+     * @return  object
+     *
+     * @throws  ReviewException  If it is not
+     *
+     * @since   1.2.0
+     */
+    private function requireReview(int $id): object
+    {
+        return $this->row($id) ?? throw new ReviewException('not_found', 404, []);
+    }
+
+    /**
+     * Reads a review with all its columns.
+     *
+     * @param   integer  $id  The id
+     *
+     * @return  object|null
+     *
+     * @since   1.2.0
+     */
+    private function row(int $id): ?object
+    {
+        return $this->rows($this->whereId($this->db->createQuery(), $id))[0] ?? null;
+    }
+
+    /**
+     * Reads reviews with all their columns, the numbers as numbers.
+     *
+     * @param   QueryInterface  $query  The conditions
+     *
+     * @return  object[]
+     *
+     * @since   1.2.0
+     */
+    private function rows(QueryInterface $query): array
+    {
+        $query->select('*')
+            ->from($this->db->quoteName('#__mucronixreviews_reviews'))
+            ->order($this->db->quoteName('id'));
+
+        $rows = $this->db->setQuery($query)->loadObjectList();
+
+        foreach ($rows as $row) {
+            foreach (['id', 'item_id', 'rating', 'state'] as $column) {
+                $row->$column = (int) $row->$column;
+            }
+
+            $row->user_id = $row->user_id === null ? null : (int) $row->user_id;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Returns what tells the plugins which of some reviews are gone, once the change is committed.
+     *
+     * @param   object[]  $rows  The reviews, read before the change
+     *
+     * @return  callable
+     *
+     * @since   1.2.0
+     */
+    private function deleted(array $rows): callable
+    {
+        return function () use ($rows): void {
+            if (!$rows) {
+                return;
+            }
+
+            $query = $this->db->createQuery()
+                ->select($this->db->quoteName('id'))
+                ->from($this->db->quoteName('#__mucronixreviews_reviews'))
+                ->whereIn($this->db->quoteName('id'), array_column($rows, 'id'));
+
+            $left = ArrayHelper::toInteger($this->db->setQuery($query)->loadColumn());
+            $gone = array_values(array_filter($rows, static fn (object $row): bool => !\in_array($row->id, $left, true)));
+
+            if ($gone) {
+                $this->tell(new AfterDeleteEvent($gone));
+            }
+        };
+    }
+
+    /**
+     * Tells the plugins of the group. What a plugin breaks is for the log: the change is stored.
+     *
+     * @param   Event  $event  The event
+     *
+     * @return  boolean  False if a plugin failed
+     *
+     * @since   1.2.0
+     */
+    private function tell(Event $event): bool
+    {
+        try {
+            // This also loads the plugins of the group
+            $this->contexts->getHandlers();
+            $this->dispatcher->dispatch($event->getName(), $event);
+        } catch (\Throwable $e) {
+            Log::add($event->getName() . ': ' . $e->getMessage(), Log::ERROR, 'com_mucronixreviews');
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Adds the condition on the object to a query.
+     *
+     * @param   QueryInterface  $query    The query
+     * @param   string          $context  The type of the object
+     * @param   integer         $itemId   The id of the object
+     *
+     * @return  QueryInterface
+     *
+     * @since   1.2.0
+     */
+    private function whereItem(QueryInterface $query, string $context, int $itemId): QueryInterface
+    {
+        return $query->where($this->db->quoteName('context') . ' = :itemContext')
+            ->where($this->db->quoteName('item_id') . ' = :itemItemId')
+            ->bind(':itemContext', $context)
+            ->bind(':itemItemId', $itemId, ParameterType::INTEGER);
+    }
+
+    /**
      * Returns the types of objects.
      *
      * @param   object[]  $objects  The objects
@@ -1077,6 +1916,7 @@ class ReviewService
     private function change(array $contexts, callable $work): mixed
     {
         $this->db->transactionStart(true);
+        $this->afterCommit = [];
 
         try {
             $result = $work();
@@ -1086,6 +1926,17 @@ class ReviewService
             $this->db->transactionRollback(true);
 
             throw $e;
+        } finally {
+            // What was read before may have changed
+            $this->statsRead   = [];
+            $this->typeAverage = [];
+            $waiting           = $this->afterCommit;
+            $this->afterCommit = [];
+        }
+
+        // Only what was committed: an exception has left before
+        foreach ($waiting as $tell) {
+            $tell();
         }
 
         if ($contexts) {

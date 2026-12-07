@@ -63,6 +63,16 @@ return new class () implements ServiceProviderInterface {
                     private const STATS = '#__mucronixreviews_stats';
 
                     /**
+                     * The prefix of the tables of the larger edition, after the prefix of the site. The component owns
+                     * them in either edition: the smaller one installed over the larger keeps them, and they go only with
+                     * the data of the component.
+                     *
+                     * @var    string
+                     * @since  1.2.0
+                     */
+                    private const LARGER_TABLES = 'mucronixreviews_pro_';
+
+                    /**
                      * What the comment starts with
                      *
                      * @var    string
@@ -178,6 +188,14 @@ return new class () implements ServiceProviderInterface {
 
                         foreach ([self::REVIEWS, self::STATS] as $table) {
                             $this->db->setQuery('DROP TABLE IF EXISTS ' . $this->db->quoteName($table))->execute();
+                        }
+
+                        $larger = $this->db->getPrefix() . self::LARGER_TABLES;
+
+                        foreach ($this->db->getTableList() as $table) {
+                            if (str_starts_with((string) $table, $larger)) {
+                                $this->db->setQuery('DROP TABLE IF EXISTS ' . $this->db->quoteName((string) $table))->execute();
+                            }
                         }
 
                         $app->enqueueMessage(Text::_('COM_MUCRONIXREVIEWS_UNINSTALL_DATA_DELETED'), 'info');

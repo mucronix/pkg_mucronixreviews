@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS `#__mucronixreviews_reviews` (
   `state`         TINYINT          NOT NULL DEFAULT 0,
   `created`       DATETIME         NOT NULL,
   `modified`      DATETIME         DEFAULT NULL,
+  `moderator_modified` DATETIME    DEFAULT NULL,
   `reply`         TEXT             NULL,
   `reply_created` DATETIME         DEFAULT NULL,
   PRIMARY KEY (`id`),

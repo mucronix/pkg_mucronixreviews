@@ -6,6 +6,7 @@
 		label="COM_MUCRONIXREVIEWS_FIELDSET_REVIEWS_LABEL"
 		addruleprefix="Mucronix\Component\MucronixReviews\Administrator\Rule"
 		>
+		<field name="edition_reviews" type="edition" hiddenLabel="true" addfieldprefix="Mucronix\Component\MucronixReviews\Administrator\Field" />
 		<field
 			name="mode"
 			type="list"
@@ -92,6 +93,7 @@
 		label="COM_MUCRONIXREVIEWS_FIELDSET_MODERATION_LABEL"
 		addruleprefix="Mucronix\Component\MucronixReviews\Administrator\Rule"
 		>
+		<field name="edition_moderation" type="edition" hiddenLabel="true" addfieldprefix="Mucronix\Component\MucronixReviews\Administrator\Field" />
 		<field
 			name="moderation"
 			type="list"
@@ -206,6 +208,7 @@
 		label="COM_MUCRONIXREVIEWS_FIELDSET_DISPLAY_LABEL"
 		addruleprefix="Mucronix\Component\MucronixReviews\Administrator\Rule"
 		>
+		<field name="edition_display" type="edition" hiddenLabel="true" addfieldprefix="Mucronix\Component\MucronixReviews\Administrator\Field" />
 		<field
 			name="rounding"
 			type="list"
@@ -275,6 +278,7 @@
 		name="articles"
 		label="COM_MUCRONIXREVIEWS_FIELDSET_ARTICLES_LABEL"
 		>
+		<field name="edition_articles" type="edition" hiddenLabel="true" addfieldprefix="Mucronix\Component\MucronixReviews\Administrator\Field" />
 		<field
 			name="article_categories"
 			type="category"
@@ -319,6 +323,7 @@
 		label="COM_MUCRONIXREVIEWS_FIELDSET_SCHEMA_LABEL"
 		addfieldprefix="Mucronix\Component\MucronixReviews\Administrator\Field"
 		>
+		<field name="edition_schema" type="edition" hiddenLabel="true" addfieldprefix="Mucronix\Component\MucronixReviews\Administrator\Field" />
 		<field
 			name="schema_contexts"
 			type="contexts"
@@ -336,6 +341,7 @@
 		name="data"
 		label="COM_MUCRONIXREVIEWS_FIELDSET_DATA_LABEL"
 		>
+		<field name="edition_data" type="edition" hiddenLabel="true" addfieldprefix="Mucronix\Component\MucronixReviews\Administrator\Field" />
 		<field
 			name="keep_data"
 			type="radio"

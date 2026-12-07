@@ -85,6 +85,35 @@ class SchemaBuilder
     }
 
     /**
+     * Returns the rating and the reviews of an object for markup of its own, on a page without the graph of Joomla: under
+     * the same conditions as in the graph. The type has to be chosen in the options, the summary has to be on the page,
+     * the object has to have published ratings; the reviews come only when the list is on the page, and only those
+     * with a text.
+     *
+     * @param   string   $context  The type of the object
+     * @param   integer  $itemId   The id of the object of the page
+     * @param   string   $html     The HTML of the page as far as it is made
+     *
+     * @return  array|null  aggregateRating and maybe review; null when there is nothing to mark up
+     *
+     * @since   1.2.0
+     */
+    public function getRatingSchema(string $context, int $itemId, string $html): ?array
+    {
+        if ($itemId < 1 || $this->contexts->getHandler($context) === null || !\in_array($context, $this->reviews->getSettings()->schemaContexts(), true)) {
+            return null;
+        }
+
+        $shown = SchemaGraph::shown($html, "$context.$itemId");
+
+        if ($shown['summary'] === false) {
+            return null;
+        }
+
+        return $this->properties($context, $itemId, (bool) $shown['list']);
+    }
+
+    /**
      * Returns the rating of an object and the reviews with a text that the list shows.
      *
      * @param   string   $context      The type of the object

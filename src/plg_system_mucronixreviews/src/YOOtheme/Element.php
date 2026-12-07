@@ -51,18 +51,16 @@ final class Element
         $context  = (string) ($props['context'] ?? '');
         $itemId   = (int) ($props['item_id'] ?? 0);
 
-        if ($context === '') {
+        if ($context === '' && $itemId > 0) {
+            // An id without a type: an article, as for the shortcode (since 0.5.2), whatever object the page shows (since 1.2.0)
+            $context = 'com_content.article';
+        } elseif ($context === '') {
             // The type of the object of the page
             foreach ($handlers as $name => $handler) {
                 if ($handler->getPageItemId() > 0) {
                     $context = $name;
                     break;
                 }
-            }
-
-            // No object on the page, but an id: an article, as for the shortcode (since 0.5.2)
-            if ($context === '' && $itemId > 0) {
-                $context = 'com_content.article';
             }
         }
 

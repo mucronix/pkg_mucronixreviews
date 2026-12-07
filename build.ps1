@@ -1,18 +1,18 @@
 <#
 .SYNOPSIS
-    Builds the installable package of Mucronix Reviews.
+    Builds the installable package of Mucronix Reviews Lite.
 
 .DESCRIPTION
     src/com_mucronixreviews, src/plg_system_mucronixreviews and src/plg_content_mucronixreviews become one archive each, and all go
     into packages/ of the package archive, next to the content of src/pkg_mucronixreviews.
-    LICENSE.txt is added to all. The result is build/pkg_mucronixreviews-<version>.zip.
+    LICENSE.txt is added to all. The result is build/pkg_mucronixreviews-lite-<version>.zip.
 
     The build stops, and leaves no archive, when the versions differ, when a PHP file of the package
     has no licence header or no defined('_JEXEC') line, when a PHP file of the package or of tests/
     does not pass php -l, or when a banned word is in a file published with the source. The banned words are
     listed in local-checks.txt, which is not published; without it that check is skipped.
-    The finished archive is removed when its manifest does not name the update server and the changelog
-    of the public repository, or when update/pkg_mucronixreviews.xml does not say the version of the
+    The finished archive is removed when its manifest does not carry <edition>lite</edition> or does not name
+    the update server and the changelog of the public repository, or when update/pkg_mucronixreviews.xml does not say the version of the
     manifest, the address of its release, Joomla 6 and PHP 8.3.
 
     The same sources give the same archive byte for byte: the entries are sorted and carry a
@@ -44,7 +44,7 @@ $licenceLine = '@license     GNU General Public License version 2 or later'
 # The public repository: its branch main serves the update file and the changelog, its releases the archives
 $updateServer = 'https://raw.githubusercontent.com/mucronix/pkg_mucronixreviews/main/update/pkg_mucronixreviews.xml'
 $changelogUrl = 'https://raw.githubusercontent.com/mucronix/pkg_mucronixreviews/main/update/changelog.xml'
-$downloadUrl  = 'https://github.com/mucronix/pkg_mucronixreviews/releases/download/v{0}/pkg_mucronixreviews-{0}.zip'
+$downloadUrl  = 'https://github.com/mucronix/pkg_mucronixreviews/releases/download/v{0}/pkg_mucronixreviews-lite-{0}.zip'
 
 # Banned words and the folders not published with the source: in local-checks.txt, kept on the machine of the
 # build and never published. A line "skip <folder>" names a folder, any other line is a banned word, matched
@@ -179,7 +179,7 @@ $package['packages/com_mucronixreviews.zip'] = [System.IO.File]::ReadAllBytes("$
 $package['packages/plg_system_mucronixreviews.zip'] = [System.IO.File]::ReadAllBytes("$build/packages/plg_system_mucronixreviews.zip")
 $package['packages/plg_content_mucronixreviews.zip'] = [System.IO.File]::ReadAllBytes("$build/packages/plg_content_mucronixreviews.zip")
 
-$zipPath = "$build/pkg_mucronixreviews-$version.zip"
+$zipPath = "$build/pkg_mucronixreviews-lite-$version.zip"
 Write-Archive $zipPath $package
 
 Remove-Item -LiteralPath "$build/packages" -Recurse -Force
@@ -207,6 +207,10 @@ if ([string]$packed.extension.changelogurl -cne $changelogUrl) {
 
 if ([string]$packed.extension.version -cne $version) {
     $problems += "the manifest in the archive does not say $version"
+}
+
+if ($packed.extension.SelectNodes('edition').Count -ne 1 -or [string]$packed.extension.edition -cne 'lite') {
+    $problems += 'the manifest in the archive does not carry <edition>lite</edition>'
 }
 
 # --- The update file says the same version and the address of the release of this archive

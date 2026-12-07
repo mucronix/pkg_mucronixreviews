@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension type="plugin" group="mucronixreviews" method="upgrade">
+	<name>plg_mucronixreviews_mxrprobe</name>
+	<version>1.0.0</version>
+	<namespace path="src">Mucronix\Plugin\Mucronixreviews\Mxrprobe</namespace>
+	<files>
+		<folder plugin="mxrprobe">services</folder>
+		<folder>src</folder>
+	</files>
+</extension>

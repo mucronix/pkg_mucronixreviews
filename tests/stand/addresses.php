@@ -45,7 +45,35 @@ function one(string $sql): mixed
     return $db->query(str_replace('#__', 'st_', $sql))->fetch_row()[0] ?? null;
 }
 
-$conf    = file_get_contents("$site/configuration.php");
+// The mail of the stand goes to smtp-sink.php for the time of the run (the reviews sent here may tell the moderators),
+// a file for every message in <stand>/mail; configuration.php is given back byte for byte at the end. The cache off, as
+// drive.php has it during its run. A sink left on the port by a run that crashed: the run does not start
+$busy = @fsockopen('127.0.0.1', 2526, $errno, $error, 1);
+
+if ($busy) {
+    fclose($busy);
+    fwrite(STDERR, "Port 2526 is busy: an smtp-sink of an earlier run is left. Stop it before the run.\n");
+    exit(2);
+}
+
+$confWas = (string) file_get_contents("$site/configuration.php");
+$conf    = $confWas;
+
+foreach (['caching' => 0, 'mailonline' => true, 'mailer' => 'smtp', 'smtphost' => '127.0.0.1', 'smtpport' => 2526, 'smtpauth' => false, 'smtpsecure' => 'none'] as $name => $value) {
+    $conf = preg_replace('~public \$' . $name . ' = .*?;~', 'public $' . $name . ' = ' . var_export($value, true) . ';', $conf);
+}
+
+@mkdir("$stand/mail");
+array_map('unlink', glob("$stand/mail/*.eml") ?: []);
+@unlink("$stand/mail/refuse");
+$sinkProcess = proc_open([PHP_BINARY, __DIR__ . '/smtp-sink.php', "$stand/mail", '2526'], [['file', 'NUL', 'r'], ['file', 'NUL', 'w'], ['file', 'NUL', 'w']], $sinkPipes);
+register_shutdown_function(function () use ($site, $confWas, $stand): void {
+    proc_terminate($GLOBALS['sinkProcess']);
+    file_put_contents("$site/configuration.php", $confWas);
+    echo 'mail: ', count(glob("$stand/mail/*.eml") ?: []), ' messages caught by the sink; configuration.php given back: ', file_get_contents("$site/configuration.php") === $confWas ? 'yes' : 'NO', "\n";
+});
+file_put_contents("$site/configuration.php", $conf);
+sleep(3);
 $set     = function (array $values) use ($site, $conf): void {
     $code = $conf;
 

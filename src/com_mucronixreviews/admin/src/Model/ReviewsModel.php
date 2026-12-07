@@ -66,10 +66,15 @@ class ReviewsModel extends ListModel
         $items = parent::getItems();
 
         if ($items) {
-            $registry = Factory::getApplication()->bootComponent('com_mucronixreviews')->getContextRegistry();
+            $component = Factory::getApplication()->bootComponent('com_mucronixreviews');
+            $registry  = $component->getContextRegistry();
+
+            // A review without an account goes as a plugin signs it, or as a deleted account (since 1.2.0)
+            $named = $component->getReviewService()->nameAuthors($items);
 
             foreach ($items as $item) {
                 $item->object ??= $registry->describe($item->context, (int) $item->item_id);
+                $item->named  ??= \in_array((int) $item->id, $named, true);
             }
         }
 

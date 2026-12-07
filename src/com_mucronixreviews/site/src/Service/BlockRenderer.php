@@ -210,7 +210,7 @@ class BlockRenderer
         return $this->layout(
             'body',
             [
-                'summary' => $this->renderSummary($context, $itemId),
+                'summary' => $this->renderSummary($context, $itemId) . $this->reviews->placeHtml('summary.after', $context, $itemId),
                 'form'    => ($options['form'] ?? true) ? $this->renderForm($context, $itemId, $options['return'] ?? Uri::getInstance()->toString(), $showList) : '',
                 'list'    => $showList && $stats->rating_count > 0 ? $this->renderList($context, $itemId, $stats->rating_count) : '',
             ]
@@ -301,10 +301,14 @@ class BlockRenderer
             $html .= $this->layout(
                 'review',
                 [
-                    'review' => $review,
-                    'stars'  => $this->renderStars((int) $review->rating, Text::sprintf('COM_MUCRONIXREVIEWS_N_OF_FIVE', (int) $review->rating)),
-                    'date'   => $settings->showDate() ? HTMLHelper::_('date', $review->created, $format) : '',
-                    'time'   => HTMLHelper::_('date', $review->created, 'c'),
+                    'review'      => $review,
+                    'stars'       => $this->renderStars((int) $review->rating, Text::sprintf('COM_MUCRONIXREVIEWS_N_OF_FIVE', (int) $review->rating)),
+                    'date'        => $settings->showDate() ? HTMLHelper::_('date', $review->created, $format) : '',
+                    'time'        => HTMLHelper::_('date', $review->created, 'c'),
+                    'moderated'   => $review->moderator_modified ? HTMLHelper::_('date', $review->moderator_modified, $format) : '',
+                    'moderatedAt' => $review->moderator_modified ? HTMLHelper::_('date', $review->moderator_modified, 'c') : '',
+                    'afterAuthor' => $this->reviews->placeHtml('review.author', $context, $itemId, $review),
+                    'afterText'   => $this->reviews->placeHtml('review.after', $context, $itemId, $review),
                 ]
             );
         }
@@ -396,6 +400,13 @@ class BlockRenderer
 
         if (!$this->reviews->isAllowed($user)) {
             return $this->notice(htmlspecialchars(Text::_('COM_MUCRONIXREVIEWS_ERROR_GROUP'), ENT_QUOTES, 'UTF-8'));
+        }
+
+        // A plugin may refuse, with its reason (since 1.2.0)
+        $refusal = $this->reviews->refusalOf($context, $itemId, $user);
+
+        if ($refusal !== null) {
+            return $this->notice(htmlspecialchars($refusal, ENT_QUOTES, 'UTF-8'));
         }
 
         $settings = $this->reviews->getSettings();
