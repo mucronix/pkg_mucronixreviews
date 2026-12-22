@@ -16,8 +16,8 @@
 			<item>A form of a review can be given a direct link: it opens the form and scrolls to it, and a guest comes back to the form after logging in. How to make the address is in "For developers" in the documentation.</item>
 		</addition>
 		<change>
-			<item>These failures are no longer written to the Joomla log of the category com_mucronixreviews that can be turned on in the Global Configuration.</item>
-			<item>Long reviews are easier to read on a wide page: the lines of the text of a review are no longer than about 80 letters, and on a phone or in a narrow column the text still takes all the width there is.</item>
+			<item>Failed emails to moderators are no longer written to the Joomla log of the category com_mucronixreviews that can be turned on in the Global Configuration.</item>
+			<item>Long reviews are easier to read on a wide page: the lines of the text of a review are no longer than about 80 characters, and on a phone or in a narrow column the text still takes all the width there is.</item>
 			<item>The links "Log in" and "register" in the block of reviews now look like buttons, so a visitor sees that they can be pressed.</item>
 			<item>The form of a review shows one button that stands out at a time: once it is open, the button that opened it is hidden, Send (Save) is the main button, and Cancel beside it closes the form. What was entered stays in the form until the page is loaded again. Enter on the stars no longer sends the form. After a review is sent, the message stays below a header of the template that stays at the top of the page (--mxr-scroll-offset), like the form a link leads to.</item>
 			<item>The email to moderators names a change of a published review as its reason and shows the new text. The number of pending reviews and the limit of emails of an hour count the changes.</item>
