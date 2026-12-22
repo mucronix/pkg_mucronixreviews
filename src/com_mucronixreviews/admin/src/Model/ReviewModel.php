@@ -42,6 +42,12 @@ class ReviewModel extends AdminModel
         if ($form && !$this->mayEditState()) {
             $form->setFieldAttribute('state', 'disabled', 'true');
             $form->setFieldAttribute('state', 'filter', 'unset');
+
+            // A change that waits is decided by who may change the state: it is read here, not changed (since 1.3.0)
+            if (!empty($this->getItem()->pending_created)) {
+                $form->setFieldAttribute('rating', 'readonly', 'true');
+                $form->setFieldAttribute('text', 'readonly', 'true');
+            }
         }
 
         return $form;
@@ -77,7 +83,8 @@ class ReviewModel extends AdminModel
     }
 
     /**
-     * Returns the data of the form.
+     * Returns the data of the form. A published review with a change that waits shows the change, and the time of it
+     * the form saw goes back with the form (since 1.3.0).
      *
      * @return  array|object
      *
@@ -85,7 +92,21 @@ class ReviewModel extends AdminModel
      */
     protected function loadFormData()
     {
-        return Factory::getApplication()->getUserState('com_mucronixreviews.edit.review.data', []) ?: $this->getItem();
+        $data = Factory::getApplication()->getUserState('com_mucronixreviews.edit.review.data', []);
+
+        if ($data) {
+            return $data;
+        }
+
+        $item = $this->getItem();
+
+        if ($item && !empty($item->pending_created)) {
+            $item         = clone $item;
+            $item->rating = $item->pending_rating;
+            $item->text   = (string) $item->pending_text;
+        }
+
+        return $item;
     }
 
     /**

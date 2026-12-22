@@ -107,7 +107,7 @@ class ReviewsModel extends ListModel
      */
     protected function getStoreId($id = '')
     {
-        foreach (['search', 'state', 'context', 'rating', 'user_id', 'with_text'] as $filter) {
+        foreach (['search', 'state', 'context', 'rating', 'user_id', 'with_text', 'reply'] as $filter) {
             $id .= ':' . $this->getState('filter.' . $filter);
         }
 
@@ -127,6 +127,8 @@ class ReviewsModel extends ListModel
         $query = $db->createQuery()
             ->select($db->quoteName(['a.id', 'a.context', 'a.item_id', 'a.user_id', 'a.rating', 'a.state', 'a.created']))
             ->select('SUBSTRING(' . $db->quoteName('a.text') . ', 1, 200) AS ' . $db->quoteName('excerpt'))
+            ->select($db->quoteName(['a.pending_rating', 'a.pending_created']))
+            ->select('SUBSTRING(' . $db->quoteName('a.pending_text') . ', 1, 200) AS ' . $db->quoteName('pending_excerpt'))
             ->select('COALESCE(' . $db->quoteName('u.username') . ', ' . $db->quoteName('a.username') . ') AS ' . $db->quoteName('author'))
             ->select($db->quoteName('u.id', 'account_id'))
             ->from($db->quoteName('#__mucronixreviews_reviews', 'a'))
@@ -134,7 +136,10 @@ class ReviewsModel extends ListModel
 
         $state = (string) $this->getState('filter.state');
 
-        if (is_numeric($state)) {
+        if ($state === (string) ModerationRules::PENDING) {
+            // On moderation: the published reviews with a change that waits as well, as the menu counts (since 1.3.0)
+            Factory::getApplication()->bootComponent('com_mucronixreviews')->getReviewService()->whereWaits($query, 'a');
+        } elseif (is_numeric($state)) {
             $state = (int) $state;
             $query->where($db->quoteName('a.state') . ' = :state')
                 ->bind(':state', $state, ParameterType::INTEGER);
@@ -157,6 +162,20 @@ class ReviewsModel extends ListModel
 
         if ($this->getState('filter.with_text')) {
             $query->where($db->quoteName('a.text') . " <> ''");
+        }
+
+        // The reply of the owner of the site (since 1.3.0): a field of a plugin asks for it, this component has none.
+        // with: a reply; without: none, null or empty; outdated: the author changed the review after the reply
+        $reply = (string) $this->getState('filter.reply');
+
+        if ($reply === 'with' || $reply === 'outdated') {
+            $query->where('COALESCE(' . $db->quoteName('a.reply') . ", '') <> ''");
+        } elseif ($reply === 'without') {
+            $query->where('COALESCE(' . $db->quoteName('a.reply') . ", '') = ''");
+        }
+
+        if ($reply === 'outdated') {
+            $query->where($db->quoteName('a.reply_outdated') . ' = 1');
         }
 
         $this->addSearch($query, trim((string) $this->getState('filter.search')));
@@ -195,7 +214,8 @@ class ReviewsModel extends ListModel
             $like       = '%' . str_replace(' ', '%', addcslashes($search, '\\%_')) . '%';
             $conditions = [];
 
-            foreach (['a.text', 'a.username', 'u.username'] as $i => $column) {
+            // The text of a change that waits as well (since 1.3.0)
+            foreach (['a.text', 'a.pending_text', 'a.username', 'u.username'] as $i => $column) {
                 $conditions[] = $db->quoteName($column) . ' LIKE :search' . $i;
                 $query->bind(':search' . $i, $like);
             }

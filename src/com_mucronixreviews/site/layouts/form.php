@@ -14,7 +14,8 @@ use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 
 /**
- * The form. It opens and sends without JavaScript, too.
+ * The form. It opens and sends without JavaScript, too. "Cancel" is hidden until the script shows it (since 1.3.0): with
+ * it, an open form hides the button that opened it, and "Cancel" closes the form, keeping what was entered.
  *
  * @var  string   $id         The start of the ids
  * @var  string   $action     Where it is sent
@@ -22,8 +23,10 @@ use Joomla\CMS\Language\Text;
  * @var  string   $context    The type of the object
  * @var  integer  $itemId     The id of the object
  * @var  boolean  $isEdit     Whether the user has a review already
- * @var  string   $unshown    Why that review is not shown: pending, hidden (rejected, in the trash, spam), or empty
+ * @var  string   $unshown    Why that review is not shown: pending, edit_pending (a change of the published one waits),
+ *                            hidden (rejected, in the trash, spam), or empty
  * @var  boolean  $isOpen     Whether the form is open
+ * @var  string   $anchorId   The id of the form when a link leads to it (BlockRenderer::FRAGMENT), or empty (since 1.3.0)
  * @var  boolean  $showList   Whether the list is shown with the form
  * @var  integer  $rating     The stars
  * @var  string   $text       The text
@@ -36,11 +39,11 @@ extract($displayData);
 $ui = ($ui ?? []) + ['kit' => '', 'button' => '', 'submit' => '', 'textarea' => '', 'notice' => '', 'success' => '', 'error' => ''];
 $more = static fn (string $key): string => $ui[$key] !== '' ? ' ' . htmlspecialchars($ui[$key], ENT_QUOTES, 'UTF-8') : '';
 ?>
-<details class="mxr-form"<?php echo $isOpen ? ' open' : ''; ?>>
+<details class="mxr-form"<?php echo ($anchorId ?? '') !== '' ? ' id="' . $this->escape($anchorId) . '"' : ''; ?><?php echo $isOpen ? ' open' : ''; ?>>
     <summary>
         <span class="mxr-form__button<?php echo $more('button'); ?>"><?php echo $this->escape(Text::_($isEdit ? 'COM_MUCRONIXREVIEWS_FORM_EDIT' : 'COM_MUCRONIXREVIEWS_FORM_NEW')); ?></span>
         <?php if ($unshown !== '') : ?>
-            <span class="mxr-form__state"><?php echo $this->escape(Text::_($unshown === 'pending' ? 'COM_MUCRONIXREVIEWS_FORM_PENDING' : 'COM_MUCRONIXREVIEWS_FORM_UNPUBLISHED')); ?></span>
+            <span class="mxr-form__state"><?php echo $this->escape(Text::_(['pending' => 'COM_MUCRONIXREVIEWS_FORM_PENDING', 'edit_pending' => 'COM_MUCRONIXREVIEWS_FORM_EDIT_PENDING'][$unshown] ?? 'COM_MUCRONIXREVIEWS_FORM_UNPUBLISHED')); ?></span>
         <?php endif; ?>
     </summary>
     <form action="<?php echo $this->escape($action); ?>" method="post" data-mxr-form>
@@ -71,5 +74,6 @@ $more = static fn (string $key): string => $ui[$key] !== '' ? ' ' . htmlspecialc
         <input type="hidden" name="list" value="<?php echo $showList ? 1 : 0; ?>">
         <?php echo HTMLHelper::_('form.token'); ?>
         <button type="submit" class="mxr-submit<?php echo $more('submit'); ?>"><?php echo $this->escape(Text::_($isEdit ? 'COM_MUCRONIXREVIEWS_FORM_SAVE' : 'COM_MUCRONIXREVIEWS_FORM_SEND')); ?></button>
+        <button type="button" class="mxr-cancel" hidden><?php echo $this->escape(Text::_('COM_MUCRONIXREVIEWS_FORM_CANCEL')); ?></button>
     </form>
 </details>

@@ -8,9 +8,9 @@
  * Usage: php smtp-sink.php <folder> <port>
  */
 
-$folder = rtrim($argv[1] ?? exit("the folder\n"), '/\\');
+$folder = rtrim($argv[1] ?? exit((print "the folder\n") + 1), '/\\');
 $port   = (int) ($argv[2] ?? 2525);
-$server = stream_socket_server("tcp://127.0.0.1:$port", $code, $error) ?: exit("$error\n");
+$server = stream_socket_server("tcp://127.0.0.1:$port", $code, $error) ?: exit((print "$error\n") + 1);
 
 @mkdir($folder, 0777, true);
 

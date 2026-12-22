@@ -2,8 +2,23 @@
 
 /**
  * The mail of the stand: smtp-sink.php, which drive.php starts, writes every message as a file in <stand>/mail.
- * Included by stage5.inc.php and stage6.inc.php.
+ * Included by stage5.inc.php, stage6.inc.php, stage11.inc.php and stage12.inc.php.
  */
+
+/** Sets something in configuration.php of the stand */
+function config(array $values): void
+{
+    global $site;
+
+    $conf = file_get_contents("$site/configuration.php");
+
+    foreach ($values as $name => $value) {
+        $conf = preg_replace('~public \$' . $name . ' = .*?;~', 'public $' . $name . ' = ' . var_export($value, true) . ';', $conf);
+    }
+
+    file_put_contents("$site/configuration.php", $conf);
+    sleep(3);
+}
 
 /** The messages the stand has sent since the last clear: to, subject, plain text */
 function mailbox(): array

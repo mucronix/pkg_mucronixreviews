@@ -306,6 +306,8 @@ $glossary = [
     // the name of the product, without the edition
     'com_mucronixreviews/admin/language/{L}/com_mucronixreviews.sys.ini'           => ['COM_MUCRONIXREVIEWS' => ['en-GB' => 'Mucronix Reviews Lite', 'ru-RU' => 'Mucronix Reviews Lite', 'uk-UA' => 'Mucronix Reviews Lite'], 'COM_MUCRONIXREVIEWS_MENU' => ['en-GB' => 'Mucronix Reviews', 'ru-RU' => 'Mucronix Reviews', 'uk-UA' => 'Mucronix Reviews']],
     'pkg_mucronixreviews/language/{L}/pkg_mucronixreviews.ini'                     => ['PKG_MUCRONIXREVIEWS' => ['en-GB' => 'Mucronix Reviews Lite', 'ru-RU' => 'Mucronix Reviews Lite', 'uk-UA' => 'Mucronix Reviews Lite']],
+    // "Cancel" of the review form, as the owner of the product chose it (since 1.3.0): not JCANCEL, «Отменить» in ru-RU
+    'com_mucronixreviews/site/language/{L}/com_mucronixreviews.ini'                => ['COM_MUCRONIXREVIEWS_FORM_CANCEL' => ['en-GB' => 'Cancel', 'ru-RU' => 'Отмена', 'uk-UA' => 'Скасувати']],
     'pkg_mucronixreviews/language/{L}/pkg_mucronixreviews.sys.ini'                 => ['PKG_MUCRONIXREVIEWS' => ['en-GB' => 'Mucronix Reviews Lite', 'ru-RU' => 'Mucronix Reviews Lite', 'uk-UA' => 'Mucronix Reviews Lite']],
 ];
 

@@ -81,9 +81,24 @@ final class ModerationRules
             return self::PENDING;
         }
 
-        $waits = $settings->moderation() !== 'none' || ($settings->links() === 'moderate' && $hasLinks) || $hasStops;
+        return self::editWaits($settings, $hasLinks, $hasStops) ? self::PENDING : self::PUBLISHED;
+    }
 
-        return $waits ? self::PENDING : self::PUBLISHED;
+    /**
+     * Whether a change of the text of a published review waits for a moderator. While it waits, the published review
+     * stays on the site as it was: the change is kept apart, with its rating.
+     *
+     * @param   Settings  $settings  The options
+     * @param   boolean   $hasLinks  Whether the changed text holds a link
+     * @param   boolean   $hasStops  Whether the changed text holds a stop word
+     *
+     * @return  boolean
+     *
+     * @since   1.3.0
+     */
+    public static function editWaits(Settings $settings, bool $hasLinks, bool $hasStops = false): bool
+    {
+        return $settings->moderation() !== 'none' || ($settings->links() === 'moderate' && $hasLinks) || $hasStops;
     }
 
     /**

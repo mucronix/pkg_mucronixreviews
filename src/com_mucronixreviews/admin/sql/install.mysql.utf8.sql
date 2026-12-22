@@ -10,13 +10,18 @@ CREATE TABLE IF NOT EXISTS `#__mucronixreviews_reviews` (
   `created`       DATETIME         NOT NULL,
   `modified`      DATETIME         DEFAULT NULL,
   `moderator_modified` DATETIME    DEFAULT NULL,
-  `reply`         TEXT             NULL,
+  `pending_rating`  TINYINT UNSIGNED DEFAULT NULL,
+  `pending_text`    TEXT             NULL,
+  `pending_created` DATETIME         DEFAULT NULL,
+  `reply`        TEXT             NULL,
   `reply_created` DATETIME         DEFAULT NULL,
+  `reply_outdated` TINYINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   UNIQUE KEY `idx_user_item` (`context`, `item_id`, `user_id`),
   KEY `idx_item_state` (`context`, `item_id`, `state`, `created`),
   KEY `idx_moderation` (`state`, `created`),
-  KEY `idx_user`       (`user_id`)
+  KEY `idx_user`       (`user_id`),
+  KEY `idx_pending`    (`pending_created`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `#__mucronixreviews_stats` (

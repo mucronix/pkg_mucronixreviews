@@ -222,6 +222,9 @@ class ReviewService
      * @param   array    $options  limit, offset, order (newest, highest, lowest), withTextOnly
      *
      * @return  object[]  The text is plain: it has to be escaped. The author is the username, of a deleted account the stored one.
+     *                    reply, reply_created and reply_outdated (since 1.3.0): the reply of the owner of the site, plain
+     *                    text, null if none; the date of the first reply; 1 if the author changed the review after it.
+     *                    This component does not show them.
      *
      * @since   0.1.0
      */
@@ -236,7 +239,7 @@ class ReviewService
         $order    = $orders[$options['order'] ?? ''] ?? $orders[$settings->listOrder()];
 
         $query = $this->db->createQuery()
-            ->select($this->db->quoteName(['r.id', 'r.context', 'r.item_id', 'r.user_id', 'r.rating', 'r.text', 'r.created', 'r.modified', 'r.moderator_modified']))
+            ->select($this->db->quoteName(['r.id', 'r.context', 'r.item_id', 'r.user_id', 'r.rating', 'r.text', 'r.created', 'r.modified', 'r.moderator_modified', 'r.reply', 'r.reply_created', 'r.reply_outdated']))
             ->select('COALESCE(' . $this->db->quoteName('u.username') . ', ' . $this->db->quoteName('r.username') . ') AS ' . $this->db->quoteName('author'))
             ->from($this->db->quoteName('#__mucronixreviews_reviews', 'r'))
             ->join('LEFT', $this->db->quoteName('#__users', 'u'), $this->db->quoteName('u.id') . ' = ' . $this->db->quoteName('r.user_id'))
@@ -254,6 +257,10 @@ class ReviewService
         }
 
         $reviews = $this->db->setQuery($query)->loadObjectList();
+
+        foreach ($reviews as $review) {
+            $review->reply_outdated = (int) $review->reply_outdated;
+        }
 
         $this->nameAuthors($reviews);
 
@@ -306,11 +313,12 @@ class ReviewService
     }
 
     /**
-     * Asks the plugins whether a user may review an object, after the object is known to be available to the user.
+     * Asks the plugins whether a user may review an object, after the object is known to be available to the user. For a
+     * guest only the form of the block asks (since 1.3.0): saving needs a user who is logged in.
      *
      * @param   string   $context  The type of the object
      * @param   integer  $itemId   The id of the object, as the page has it
-     * @param   User     $user     The user, logged in
+     * @param   User     $user     The user: logged in, or a guest when the form of the block asks
      *
      * @return  string|null  Null if the user may; otherwise why not, plain text
      *
@@ -352,7 +360,9 @@ class ReviewService
     }
 
     /**
-     * Returns the review a user has left, in any state.
+     * Returns the review a user has left, in any state. pending_rating, pending_text and pending_created are those of a
+     * change of the published review that waits for a moderator, null if none waits (since 1.3.0). reply and
+     * reply_outdated: the reply of the owner of the site, null if none, and its mark (since 1.3.0).
      *
      * @param   string   $context  The type of the object
      * @param   integer  $itemId   The id of the object
@@ -385,7 +395,7 @@ class ReviewService
         }
 
         $query = $this->db->createQuery()
-            ->select($this->db->quoteName(['id', 'rating', 'text', 'state', 'created', 'modified']))
+            ->select($this->db->quoteName(['id', 'rating', 'text', 'state', 'created', 'modified', 'pending_rating', 'pending_text', 'pending_created', 'reply', 'reply_outdated']))
             ->from($this->db->quoteName('#__mucronixreviews_reviews'))
             ->where($this->db->quoteName('context') . ' = :context')
             ->where($this->db->quoteName('item_id') . ' = :itemId')
@@ -400,11 +410,15 @@ class ReviewService
             return null;
         }
 
-        foreach (['id', 'rating', 'state'] as $column) {
+        foreach (['id', 'rating', 'state', 'reply_outdated'] as $column) {
             $review->$column = (int) $review->$column;
         }
 
         $review->text = (string) $review->text;
+
+        // The change of a published review that waits for a moderator, if there is one (since 1.3.0)
+        $review->pending_rating = $review->pending_created === null ? null : (int) $review->pending_rating;
+        $review->pending_text   = $review->pending_created === null ? null : (string) $review->pending_text;
 
         return $review;
     }
@@ -456,12 +470,14 @@ class ReviewService
     }
 
     /**
-     * Changes the state of reviews.
+     * Changes the state of reviews. A published review with a change that waits (since 1.3.0): publishing it takes the
+     * change, rejecting it rubs the change out and leaves the review published, both told as AfterSave of the
+     * administrator; the trash, spam and moderation take the whole review, its change rubbed out.
      *
      * @param   integer[]  $ids    The ids of the reviews
      * @param   integer    $state  The new state
      *
-     * @return  integer  How many reviews have changed
+     * @return  integer  How many reviews have changed, the changes taken or rubbed out counted
      *
      * @throws  \InvalidArgumentException  If there is no such state
      *
@@ -469,22 +485,116 @@ class ReviewService
      */
     public function setState(array $ids, int $state): int
     {
+        return array_sum($this->moderate($ids, $state));
+    }
+
+    /**
+     * Changes the state of reviews as setState() does, and says what became of them.
+     *
+     * @param   integer[]  $ids    The ids of the reviews
+     * @param   integer    $state  The new state
+     *
+     * @return  array  reviews: how many reviews have changed their state; taken: how many changes that waited were
+     *                 published; rejected: how many were rubbed out, their reviews left published
+     *
+     * @throws  \InvalidArgumentException  If there is no such state
+     *
+     * @since   1.3.0
+     */
+    public function moderate(array $ids, int $state): array
+    {
         if (!\in_array($state, ModerationRules::STATES, true)) {
             throw new \InvalidArgumentException('Not a state of a review: ' . $state);
         }
 
-        $query = $this->db->createQuery()
-            ->update($this->db->quoteName('#__mucronixreviews_reviews'))
-            ->set($this->db->quoteName('state') . ' = :state')
-            ->bind(':state', $state, ParameterType::INTEGER);
+        $ids = array_values(array_unique(array_filter(ArrayHelper::toInteger($ids), static fn (int $id): bool => $id > 0)));
 
-        return $this->changeByIds($ids, $query);
+        if (!$ids) {
+            return ['reviews' => 0, 'taken' => 0, 'rejected' => 0];
+        }
+
+        $objects = $this->objects($this->db->createQuery()->whereIn($this->db->quoteName('id'), $ids));
+
+        return $this->change(
+            $this->contextsOf($objects),
+            function () use ($ids, $state, $objects): array {
+                $this->lockObjects($objects);
+
+                // The changes that wait, as they are once the reviews are locked
+                $edited = array_map('intval', $this->db->setQuery(
+                    $this->db->createQuery()
+                        ->select($this->db->quoteName('id'))
+                        ->from($this->db->quoteName('#__mucronixreviews_reviews'))
+                        ->whereIn($this->db->quoteName('id'), $ids)
+                        ->where($this->db->quoteName('pending_created') . ' IS NOT NULL')
+                )->loadColumn());
+
+                $changed = ['reviews' => 0, 'taken' => 0, 'rejected' => 0];
+                $takes   = $edited && \in_array($state, [ModerationRules::PUBLISHED, ModerationRules::REJECTED], true);
+
+                if ($takes) {
+                    $query = $this->db->createQuery()->update($this->db->quoteName('#__mucronixreviews_reviews'));
+
+                    if ($state === ModerationRules::PUBLISHED) {
+                        // A reply to what the author wrote before is marked when the rating or the text is another now
+                        // (since 1.3.0). First: MySQL sets the columns in their order, so rating and text are still the old ones
+                        $query->set($this->db->quoteName('reply_outdated') . ' = ' . $this->outdatedByChange());
+
+                        // The text is the author's again: the mark of a moderator goes; the time of the change is the author's
+                        $query->set($this->db->quoteName('rating') . ' = ' . $this->db->quoteName('pending_rating'))
+                            ->set($this->db->quoteName('text') . ' = ' . $this->db->quoteName('pending_text'))
+                            ->set($this->db->quoteName('modified') . ' = ' . $this->db->quoteName('pending_created'))
+                            ->set($this->db->quoteName('moderator_modified') . ' = NULL');
+                    }
+
+                    $query->set($this->db->quoteName('pending_rating') . ' = NULL')
+                        ->set($this->db->quoteName('pending_text') . ' = NULL')
+                        ->set($this->db->quoteName('pending_created') . ' = NULL')
+                        ->whereIn($this->db->quoteName('id'), $edited);
+
+                    $this->db->setQuery($query)->execute();
+                    $changed[$state === ModerationRules::PUBLISHED ? 'taken' : 'rejected'] = $this->db->getAffectedRows();
+
+                    foreach ($edited as $id) {
+                        $this->afterCommit[] = fn () => $this->tell(new AfterSaveEvent($this->row($id), false, ModerationRules::PUBLISHED, 'admin'));
+                    }
+                }
+
+                $rest = $takes ? array_values(array_diff($ids, $edited)) : $ids;
+
+                if ($rest) {
+                    // The whole review: a change that waits goes with it
+                    $query = $this->db->createQuery()
+                        ->update($this->db->quoteName('#__mucronixreviews_reviews'))
+                        ->set($this->db->quoteName('state') . ' = :state')
+                        ->set($this->db->quoteName('pending_rating') . ' = NULL')
+                        ->set($this->db->quoteName('pending_text') . ' = NULL')
+                        ->set($this->db->quoteName('pending_created') . ' = NULL')
+                        ->whereIn($this->db->quoteName('id'), $rest)
+                        ->bind(':state', $state, ParameterType::INTEGER);
+
+                    $this->db->setQuery($query)->execute();
+                    $changed['reviews'] = $this->db->getAffectedRows();
+                }
+
+                $this->recalculateObjects($objects);
+
+                return $changed;
+            }
+        );
     }
 
     /**
      * Changes a review for an administrator. What an author has to comply with, the required fields, the shortest text
      * and the links, does not count here. The longest text is the one the table holds: a review from before the options
      * were changed can still be stored. The time of the last change stays that of the author, the pause counts from it.
+     *
+     * A published review with a change that waits (since 1.3.0): the rating and the text are those of the change, as the
+     * moderator may have corrected them. Published takes the change, with the mark of a moderator when the text is not
+     * the author's; rejected rubs the change out and leaves the review published; the trash, spam and moderation take
+     * the whole review as it is published, the change rubbed out. Without a state nothing is stored: only who may change
+     * the state decides a change. The form says which change it showed, $data['pending_created'] the time of it, empty for none. When the change
+     * is no longer that one (it came, was replaced, taken or rubbed out while the form was open), nothing is stored.
      *
      * @param   integer         $id      The id of the review
      * @param   integer|string  $rating  The stars, 1 to 5
@@ -494,7 +604,8 @@ class ReviewService
      *
      * @return  void
      *
-     * @throws  ReviewException            If the review is refused
+     * @throws  ReviewException            If the review is refused, or changed while the form was open, or a change waits
+     *                                     and no state is given (since 1.3.0)
      * @throws  \InvalidArgumentException  If there is no such state
      *
      * @since   0.2.0
@@ -537,6 +648,20 @@ class ReviewService
                     $values['state'] = [$state, ParameterType::INTEGER];
                 }
 
+                // Not the change the form showed: whatever is stored would undo what the author or another moderator did
+                if ((string) ($data['pending_created'] ?? '') !== (string) $before->pending_created) {
+                    throw new ReviewException('edit_changed', 409);
+                }
+
+                if ($before->pending_created !== null) {
+                    // Who may not change the state leaves the change to who may
+                    if ($state === null) {
+                        throw new ReviewException('edit_waits', 403);
+                    }
+
+                    $values = $this->decideChange($before, $rating, $text, $state);
+                }
+
                 if (($username = $this->username($id)) !== null) {
                     $values['username'] = [$username, ParameterType::STRING];
                 }
@@ -548,7 +673,49 @@ class ReviewService
     }
 
     /**
-     * Returns how many reviews wait for a moderator.
+     * What becomes of a published review with a change that waits, saved by a moderator: see updateReview().
+     *
+     * @param   object        $before  The review as it is
+     * @param   integer       $rating  The rating of the change, as the moderator left it
+     * @param   string        $text    The text of the change, as the moderator left it
+     * @param   integer       $state   The state chosen
+     *
+     * @return  array  The values of the columns
+     *
+     * @since   1.3.0
+     */
+    private function decideChange(object $before, int $rating, string $text, int $state): array
+    {
+        $text  = ['text' => [$text === '' ? null : $text, $text === '' ? ParameterType::NULL : ParameterType::STRING]];
+        $clear = [
+            'pending_rating'  => [null, ParameterType::NULL],
+            'pending_text'    => [null, ParameterType::NULL],
+            'pending_created' => [null, ParameterType::NULL],
+        ];
+
+        if ($state === ModerationRules::PUBLISHED) {
+            // The mark of a moderator when the text is not the author's
+            $own = (string) $text['text'][0] === (string) $before->pending_text;
+
+            // A reply to the published review is marked when the author's change is another rating or text: the author's,
+            // not as the moderator corrected it (since 1.3.0)
+            $outdated = self::hasReply($before) && ((int) $before->pending_rating !== (int) $before->rating || !self::sameText($before->pending_text, $before->text));
+
+            return ($outdated ? ['reply_outdated' => [1, ParameterType::INTEGER]] : []) + [
+                'rating'             => [$rating, ParameterType::INTEGER],
+                'text'               => $text['text'],
+                'state'              => [$state, ParameterType::INTEGER],
+                'modified'           => [(string) $before->pending_created, ParameterType::STRING],
+                'moderator_modified' => $own ? [null, ParameterType::NULL] : [Factory::getDate()->toSql(), ParameterType::STRING],
+            ] + $clear;
+        }
+
+        // Rejected: the change goes, the review stays published; the rest takes the whole review as it is published
+        return ($state === ModerationRules::REJECTED ? [] : ['state' => [$state, ParameterType::INTEGER]]) + $clear;
+    }
+
+    /**
+     * Returns how many reviews wait for a moderator: those on moderation and the published ones with a change that waits.
      *
      * @return  integer
      *
@@ -556,15 +723,32 @@ class ReviewService
      */
     public function countPending(): int
     {
-        $state = ModerationRules::PENDING;
-
         $query = $this->db->createQuery()
             ->select('COUNT(*)')
-            ->from($this->db->quoteName('#__mucronixreviews_reviews'))
-            ->where($this->db->quoteName('state') . ' = :state')
-            ->bind(':state', $state, ParameterType::INTEGER);
+            ->from($this->db->quoteName('#__mucronixreviews_reviews'));
 
-        return (int) $this->db->setQuery($query)->loadResult();
+        return (int) $this->db->setQuery($this->whereWaits($query))->loadResult();
+    }
+
+    /**
+     * Keeps to the reviews that wait for a moderator: those on moderation and the published ones with a change that
+     * waits. The list of the administrator and the number of its menu count the same.
+     *
+     * @param   QueryInterface  $query  The query
+     * @param   string          $alias  The alias of the table of the reviews in it, empty for none
+     *
+     * @return  QueryInterface
+     *
+     * @since   1.3.0
+     */
+    public function whereWaits(QueryInterface $query, string $alias = ''): QueryInterface
+    {
+        $prefix = $alias === '' ? '' : $alias . '.';
+
+        return $query->where(
+            '(' . $this->db->quoteName($prefix . 'state') . ' = ' . (int) ModerationRules::PENDING
+            . ' OR ' . $this->db->quoteName($prefix . 'pending_created') . ' IS NOT NULL)'
+        );
     }
 
     /**
@@ -645,11 +829,17 @@ class ReviewService
      * Moves the reviews of one object to another of its type, the statistics of both recalculated. A user who has
      * reviewed both keeps the later review, the other goes. The reviews of deleted accounts all move.
      *
+     * A published review gives way only to a published one (since 1.3.0). A later one on moderation becomes its change,
+     * as one of its author waits, and its row goes; with the published text, only another rating, the rating is taken at
+     * once and no change waits. A later one rejected, trashed or spam goes. Of two that are not published the later one
+     * stays. The time of a review is the latest of its creation, its change and the change that waits.
+     *
      * @param   string   $context  The type of the objects
      * @param   integer  $fromId   The object the reviews leave
      * @param   integer  $toId     The object they come to
      *
-     * @return  array  moved: how many reviews have moved, dropped: how many went for a later one of their author
+     * @return  array  moved: how many reviews have moved, a review gone into a change of one there among them;
+     *                 dropped: how many went for another one of their author
      *
      * @throws  \InvalidArgumentException  If the ids are not two objects
      *
@@ -668,10 +858,8 @@ class ReviewService
                 $this->stats->lock($context, min($fromId, $toId));
                 $this->stats->lock($context, max($fromId, $toId));
 
-                $when  = 'COALESCE(%1$s.' . $this->db->quoteName('modified') . ', %1$s.' . $this->db->quoteName('created') . ')';
                 $query = $this->db->createQuery()
                     ->select($this->db->quoteName(['f.id', 't.id'], ['from_id', 'to_id']))
-                    ->select('(' . \sprintf($when, 'f') . ' > ' . \sprintf($when, 't') . ') AS ' . $this->db->quoteName('from_later'))
                     ->from($this->db->quoteName('#__mucronixreviews_reviews', 'f'))
                     ->join(
                         'INNER',
@@ -686,20 +874,50 @@ class ReviewService
                     ->bind(':fromId', $fromId, ParameterType::INTEGER)
                     ->bind(':toId', $toId, ParameterType::INTEGER);
 
+                $pairs   = $this->db->setQuery($query)->loadObjectList();
                 $dropped = [];
+                $folded  = [];
+                $movedIn = 0;
 
-                // The same moment: the review already there stays
-                foreach ($this->db->setQuery($query)->loadObjectList() as $pair) {
-                    $dropped[] = (int) ($pair->from_later ? $pair->to_id : $pair->from_id);
-                }
+                if ($pairs) {
+                    $both = [];
 
-                if ($dropped) {
-                    $this->afterCommit[] = $this->deleted($this->rows($this->db->createQuery()->whereIn($this->db->quoteName('id'), $dropped)));
+                    foreach ($this->rows($this->db->createQuery()->whereIn($this->db->quoteName('id'), array_merge(array_column($pairs, 'from_id'), array_column($pairs, 'to_id')))) as $row) {
+                        $both[$row->id] = $row;
+                    }
+
+                    $when = static fn (object $row): string => max((string) $row->created, (string) $row->modified, (string) $row->pending_created);
+
+                    foreach ($pairs as $pair) {
+                        $from = $both[(int) $pair->from_id];
+                        $to   = $both[(int) $pair->to_id];
+
+                        // The same moment: the review already there is the later one
+                        [$new, $old] = $when($from) > $when($to) ? [$from, $to] : [$to, $from];
+
+                        if ($old->state !== ModerationRules::PUBLISHED || $new->state === ModerationRules::PUBLISHED) {
+                            $dropped[] = $old->id;
+                            $this->keepReply($new, $old, (int) $new->rating);
+                        } elseif ($new->state === ModerationRules::PENDING) {
+                            $this->foldChange($old, $new, $when($new));
+                            $folded[] = $new->id;
+                            $movedIn += $new === $from ? 1 : 0;
+                            // The same text takes the new rating at once; another text waits, the rating published stays
+                            $this->keepReply($old, $new, (string) $new->text === (string) $old->text ? (int) $new->rating : (int) $old->rating);
+                        } else {
+                            $dropped[] = $new->id;
+                            $this->keepReply($old, $new, (int) $old->rating);
+                        }
+                    }
+
+                    // Told as deleted together: the rows read before the change
+                    $gone                = array_merge($dropped, $folded);
+                    $this->afterCommit[] = $this->deleted(array_values(array_intersect_key($both, array_flip($gone))));
 
                     $this->db->setQuery(
                         $this->db->createQuery()
                             ->delete($this->db->quoteName('#__mucronixreviews_reviews'))
-                            ->whereIn($this->db->quoteName('id'), $dropped)
+                            ->whereIn($this->db->quoteName('id'), $gone)
                     )->execute();
                 }
 
@@ -726,8 +944,132 @@ class ReviewService
                 $this->stats->recalculate($context, $toId);
                 $this->stats->delete($context, $fromId);
 
-                return ['moved' => $moved, 'dropped' => \count($dropped)];
+                return ['moved' => $moved + $movedIn, 'dropped' => \count($dropped)];
             }
+        );
+    }
+
+    /**
+     * Gives a review that stays, with no reply, the reply of the review of its author that goes when two objects are
+     * joined: the date of the reply stays; the mark when the rating or the text that stays is another than the one the
+     * reply was to, else the mark the reply had. Both with a reply: the one that stays keeps its own. Nobody is told:
+     * it is no new reply (since 1.3.0).
+     *
+     * @param   object   $kept    The review that stays, as read before the change
+     * @param   object   $gone    The review that goes
+     * @param   integer  $rating  The rating published of the review that stays after the change
+     *
+     * @return  void
+     *
+     * @since   1.3.0
+     */
+    private function keepReply(object $kept, object $gone, int $rating): void
+    {
+        if (self::hasReply($kept) || !self::hasReply($gone)) {
+            return;
+        }
+
+        $outdated = (int) $gone->rating !== $rating || !self::sameText($gone->text, $kept->text) ? 1 : (int) $gone->reply_outdated;
+
+        $this->update(
+            $kept->id,
+            [
+                'reply'          => [(string) $gone->reply, ParameterType::STRING],
+                'reply_created'  => [$gone->reply_created, $gone->reply_created === null ? ParameterType::NULL : ParameterType::STRING],
+                'reply_outdated' => [$outdated, ParameterType::INTEGER],
+            ]
+        );
+    }
+
+    /**
+     * Whether a review has a reply of the owner of the site: null and empty are none.
+     *
+     * @param   object  $review  The review, with its column reply
+     *
+     * @return  boolean
+     *
+     * @since   1.3.0
+     */
+    private static function hasReply(object $review): bool
+    {
+        return (string) ($review->reply ?? '') !== '';
+    }
+
+    /**
+     * Whether two texts of a review are the same: null and empty are both a review without a text.
+     *
+     * @param   ?string  $one    A text
+     * @param   ?string  $other  Another
+     *
+     * @return  boolean
+     *
+     * @since   1.3.0
+     */
+    private static function sameText(?string $one, ?string $other): bool
+    {
+        return (string) $one === (string) $other;
+    }
+
+    /**
+     * The new value of reply_outdated when the change that waits is taken, in SQL, before the rating and the text are
+     * set: 1 for a reply when the change is another rating or text, byte for byte (the collation of the table would
+     * take letters of another case and spaces at the end for the same), else as it was.
+     *
+     * @return  string
+     *
+     * @since   1.3.0
+     */
+    private function outdatedByChange(): string
+    {
+        $q = fn (string $name): string => $this->db->quoteName($name);
+
+        return 'CASE WHEN COALESCE(' . $q('reply') . ", '') <> '' AND (" . $q('pending_rating') . ' <> ' . $q('rating')
+            . ' OR CAST(COALESCE(' . $q('pending_text') . ", '') AS BINARY) <> CAST(COALESCE(" . $q('text') . ", '') AS BINARY))"
+            . ' THEN 1 ELSE ' . $q('reply_outdated') . ' END';
+    }
+
+    /**
+     * Makes a later review on moderation the change of a published one of its author, as store() does with a change
+     * of the author: with the published text the rating is taken at once and nothing waits; otherwise the change waits,
+     * the one that waited before replaced.
+     *
+     * @param   object  $published  The published review
+     * @param   object  $later      The review on moderation
+     * @param   string  $at         The time of the later one
+     *
+     * @return  void
+     *
+     * @since   1.3.0
+     */
+    private function foldChange(object $published, object $later, string $at): void
+    {
+        $text = (string) $later->text;
+
+        if ($text === (string) $published->text) {
+            // A reply to the published review is marked when the rating is another (since 1.3.0)
+            $outdated = self::hasReply($published) && (int) $later->rating !== (int) $published->rating;
+
+            $this->update(
+                $published->id,
+                ($outdated ? ['reply_outdated' => [1, ParameterType::INTEGER]] : []) + [
+                    'rating'          => [$later->rating, ParameterType::INTEGER],
+                    'modified'        => [$at, ParameterType::STRING],
+                    'pending_rating'  => [null, ParameterType::NULL],
+                    'pending_text'    => [null, ParameterType::NULL],
+                    'pending_created' => [null, ParameterType::NULL],
+                ]
+            );
+
+            return;
+        }
+
+        $this->update(
+            $published->id,
+            [
+                'pending_rating'  => [$later->rating, ParameterType::INTEGER],
+                'pending_text'    => [$text === '' ? null : $text, $text === '' ? ParameterType::NULL : ParameterType::STRING],
+                'pending_created' => [$at, ParameterType::STRING],
+            ]
         );
     }
 
@@ -749,12 +1091,14 @@ class ReviewService
 
         $this->joined[$alias] = $context;
 
+        // The type as a quoted value, not a bound parameter: somebody else's query may be turned into a string, which
+        // drops what is bound (the count of a list of DJ-Catalog2, getTotal())
         $query->join(
             'LEFT',
             $this->db->quoteName('#__mucronixreviews_stats', $alias),
-            $this->db->quoteName($alias . '.context') . ' = :' . $alias . '_context'
+            $this->db->quoteName($alias . '.context') . ' = ' . $this->db->quote($context)
             . ' AND ' . $this->db->quoteName($alias . '.item_id') . ' = ' . $idExpr
-        )->bind(':' . $alias . '_context', $this->joined[$alias]);
+        );
 
         return $alias;
     }
@@ -851,8 +1195,10 @@ class ReviewService
         $this->change(
             [$review->context],
             function () use ($reviewId, $text, $review): void {
-                $isFirst = (string) $review->reply === '';
-                $values  = ['reply' => [$text, ParameterType::STRING]];
+                $isFirst = !self::hasReply($review);
+
+                // A reply saved is a reply to the review as it is: the mark goes (since 1.3.0)
+                $values = ['reply' => [$text, ParameterType::STRING], 'reply_outdated' => [0, ParameterType::INTEGER]];
 
                 // The date of the reply is that of the first one
                 if ($isFirst) {
@@ -887,7 +1233,7 @@ class ReviewService
 
         $this->change(
             [$review->context],
-            fn () => $this->update($reviewId, ['reply' => [null, ParameterType::NULL], 'reply_created' => [null, ParameterType::NULL]])
+            fn () => $this->update($reviewId, ['reply' => [null, ParameterType::NULL], 'reply_created' => [null, ParameterType::NULL], 'reply_outdated' => [0, ParameterType::INTEGER]])
         );
     }
 
@@ -898,7 +1244,8 @@ class ReviewService
      * One transaction; the statistics of every object are recalculated once.
      *
      * A row: item_id; user_id, an account, or null; username, kept for a review without an account; rating, 1 to 5;
-     * text; created, the date in UTC, not in the future; state, published if left out.
+     * text; created, the date in UTC, Y-m-d with or without the time, a real day (since 1.3.0: not the zero date, not
+     * 30 February), not in the future; state, published if left out.
      *
      * @param   string  $context  The type of the objects
      * @param   array   $rows     The rows, arrays or objects
@@ -1012,8 +1359,10 @@ class ReviewService
             return 'text_long';
         }
 
+        $date = trim((string) ($row['created'] ?? ''));
+
         try {
-            $created = trim((string) ($row['created'] ?? '')) !== '' ? Factory::getDate((string) $row['created']) : null;
+            $created = self::realDate($date) ? Factory::getDate($date) : null;
         } catch (\Throwable $e) {
             $created = null;
         }
@@ -1035,6 +1384,26 @@ class ReviewService
             'created'  => $created->toSql(),
             'state'    => $state,
         ];
+    }
+
+    /**
+     * Whether the date of a row of an import is a day of the calendar: Y-m-d, with or without the time H:i or H:i:s.
+     * Not the zero date of MySQL, not a day the month has not (30 February), which PHP would take as another day.
+     *
+     * @param   string  $date  The date
+     *
+     * @return  boolean
+     *
+     * @since   1.3.0
+     */
+    private static function realDate(string $date): bool
+    {
+        if (!preg_match('~^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$~D', $date, $m)) {
+            return false;
+        }
+
+        return (int) $m[1] >= 1000 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+            && (int) ($m[4] ?? 0) <= 23 && (int) ($m[5] ?? 0) <= 59 && (int) ($m[6] ?? 0) <= 59;
     }
 
     /**
@@ -1061,12 +1430,28 @@ class ReviewService
         $existing = $row['user_id'] !== null ? $this->userReview($context, $row['item_id'], $row['user_id']) : null;
 
         if ($existing) {
-            // The later review stays; the same moment keeps the one already there
-            if ($row['created'] <= ($existing->modified ?? $existing->created)) {
+            // The later review stays; the same moment keeps the one already there. A change that waits is the latest
+            // of the review (since 1.3.0)
+            if ($row['created'] <= max((string) ($existing->modified ?? $existing->created), (string) ($existing->pending_created ?? ''))) {
                 return ['id' => $existing->id, 'result' => 'skipped', 'reason' => 'older'];
             }
 
-            $this->update($existing->id, $values + ['modified' => [null, ParameterType::NULL], 'moderator_modified' => [null, ParameterType::NULL]]);
+            // A reply to the review replaced stays, marked when the rating or the text is another (since 1.3.0)
+            if (self::hasReply($existing) && ($row['rating'] !== $existing->rating || !self::sameText($row['text'], $existing->text))) {
+                $values['reply_outdated'] = [1, ParameterType::INTEGER];
+            }
+
+            // A change that waited goes with the review it was a change of (since 1.3.0)
+            $this->update(
+                $existing->id,
+                $values + [
+                    'modified'           => [null, ParameterType::NULL],
+                    'moderator_modified' => [null, ParameterType::NULL],
+                    'pending_rating'     => [null, ParameterType::NULL],
+                    'pending_text'       => [null, ParameterType::NULL],
+                    'pending_created'    => [null, ParameterType::NULL],
+                ]
+            );
 
             $id       = $existing->id;
             $previous = $existing->state;
@@ -1120,8 +1505,12 @@ class ReviewService
 
                     $query->delete($this->db->quoteName('#__mucronixreviews_reviews'));
                 } else {
+                    // Nobody is left to take a change that waits: it goes (since 1.3.0)
                     $query->update($this->db->quoteName('#__mucronixreviews_reviews'))
-                        ->set($this->db->quoteName('user_id') . ' = NULL');
+                        ->set($this->db->quoteName('user_id') . ' = NULL')
+                        ->set($this->db->quoteName('pending_rating') . ' = NULL')
+                        ->set($this->db->quoteName('pending_text') . ' = NULL')
+                        ->set($this->db->quoteName('pending_created') . ' = NULL');
                 }
 
                 $this->db->setQuery($this->whereUser($query, $userId))->execute();
@@ -1384,11 +1773,32 @@ class ReviewService
         $hasLinks = LinkDetector::containsLink($text);
         $hasStops = StopWords::contains($text, $settings->stopWords(), $settings->stopWordExceptions());
 
+        $editWaits = false;
+
         if ($existing) {
+            // Compared with the published text: back to it, a change that waits goes
             $changed = $text !== $existing->text;
             $state   = ModerationRules::stateOfEdited($settings, $existing->state, $changed, $hasLinks, $hasStops);
+
+            // A published review stays as it is while a change of its text waits (since 1.3.0)
+            $editWaits = $existing->state === ModerationRules::PUBLISHED && $state === ModerationRules::PENDING;
         } else {
             $state = ModerationRules::stateOfNew($settings, $text !== '', $hasLinks, $hasStops);
+        }
+
+        if ($editWaits) {
+            // The rating waits with the text; the one that waited before is replaced
+            $this->update(
+                $existing->id,
+                [
+                    'username'        => [$username, ParameterType::STRING],
+                    'pending_rating'  => [$rating, ParameterType::INTEGER],
+                    'pending_text'    => [$text === '' ? null : $text, $text === '' ? ParameterType::NULL : ParameterType::STRING],
+                    'pending_created' => [$now->toSql(), ParameterType::STRING],
+                ]
+            );
+
+            return new SaveResult($existing->id, ModerationRules::PUBLISHED, false, $existing->state, $hasLinks, $hasStops, true, $existing->pending_created !== null);
         }
 
         $values = [
@@ -1405,6 +1815,16 @@ class ReviewService
             if ($changed) {
                 $values['moderator_modified'] = [null, ParameterType::NULL];
             }
+
+            // A reply to what the author wrote before is marked: another rating or text is stored (since 1.3.0)
+            if (self::hasReply($existing) && ($rating !== $existing->rating || !self::sameText($text, $existing->text))) {
+                $values['reply_outdated'] = [1, ParameterType::INTEGER];
+            }
+
+            // Whatever waited is no change any more: published at once, or the text is the published one (since 1.3.0)
+            $values['pending_rating']  = [null, ParameterType::NULL];
+            $values['pending_text']    = [null, ParameterType::NULL];
+            $values['pending_created'] = [null, ParameterType::NULL];
 
             $this->update($id, $values + ['modified' => [$now->toSql(), ParameterType::STRING]]);
         } else {
@@ -1469,7 +1889,11 @@ class ReviewService
     private function requirePause(int $userId, int $now): void
     {
         $query = $this->db->createQuery()
-            ->select('MAX(COALESCE(' . $this->db->quoteName('modified') . ', ' . $this->db->quoteName('created') . '))')
+            // A change that waits counts as well (since 1.3.0)
+            ->select(
+                'MAX(GREATEST(COALESCE(' . $this->db->quoteName('modified') . ', ' . $this->db->quoteName('created') . '), COALESCE('
+                . $this->db->quoteName('pending_created') . ', ' . $this->db->quoteName('created') . ')))'
+            )
             ->from($this->db->quoteName('#__mucronixreviews_reviews'));
 
         $last = $this->db->setQuery($this->whereUser($query, $userId))->loadResult();
@@ -1804,7 +2228,7 @@ class ReviewService
         $rows = $this->db->setQuery($query)->loadObjectList();
 
         foreach ($rows as $row) {
-            foreach (['id', 'item_id', 'rating', 'state'] as $column) {
+            foreach (['id', 'item_id', 'rating', 'state', 'reply_outdated'] as $column) {
                 $row->$column = (int) $row->$column;
             }
 

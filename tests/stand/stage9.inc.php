@@ -52,6 +52,14 @@ $guest8 = new Client();
 $guest8->get('index.php');
 $html = inside('$app->loadLanguage(); $app->loadIdentity(new Joomla\CMS\User\User()); echo $app->bootComponent("com_mucronixreviews")->getBlockRenderer()->renderBody("com_probe.item", 6, ["return" => "/"]);');
 check('T7: a guest is still asked to log in', [true, false], [str_contains($html, 'Log in'), str_contains($html, 'You cannot review this.')]);
+// A reason with words in [ ] takes the place of the text of a guest (since 1.3.0): the words the link to log in, coming
+// back to the page; no bracket left; the rest escaped
+$probeSet(['deny' => 'com_probe.item.6', 'deny_reason' => 'Only for <buyers> & friends. Bought it? [Log in] first.']);
+$html   = inside('$app->loadLanguage(); $app->loadIdentity(new Joomla\CMS\User\User()); echo $app->bootComponent("com_mucronixreviews")->getBlockRenderer()->renderBody("com_probe.item", 6, ["return" => "/"]);');
+$notice = preg_match('~<div class="mxr-notice[^"]*">(.*?)</div>~s', $html, $nm) ? $nm[1] : '';
+$link   = preg_match('~<a href="([^"]+)">Log in</a>~', $notice, $lm) ? html_entity_decode($lm[1]) : '';
+parse_str((string) parse_url($link, PHP_URL_QUERY), $linkQuery);
+check('T7: a guest, a reason with [ ]: the reason instead of the text of a guest, the words a link to log in coming back to the page, no bracket, the rest escaped, no form', ['Only for &lt;buyers&gt; &amp; friends. Bought it? <a href="' . ($lm[1] ?? '') . '">Log in</a> first.', ['com_users', 'login', '/'], false, false, false], [$notice, [$linkQuery['option'] ?? '', $linkQuery['view'] ?? '', base64_decode((string) ($linkQuery['return'] ?? ''))], str_contains($notice, '[') || str_contains($notice, ']'), str_contains($html, 'to leave a review'), str_contains($html, 'name="rating"')]);
 $probeSet([]);
 rest();
 
@@ -113,6 +121,18 @@ $went = (int) one("SELECT id FROM #__mucronixreviews_reviews WHERE item_id = 21 
 @unlink($probeLog);
 inside('$service->moveReviews("com_probe.item", 21, 22);');
 check('T9: moved: the review that went and the review that moved', [[['e' => 'delete', 'ids' => [$old], 'items' => ['com_probe.item.21']]], [['move', $went, 'com_probe.item.22', false, 0]]], [$only($events(), 'delete'), array_map(fn ($e) => [$e['origin'], $e['id'], $e['item'], $e['new'], $e['previous']], $only($events(), 'save'))]);
+
+// Moved with moderation (since 1.3.0): the later review on moderation becomes the change of the published one there,
+// its row goes and is told once, as one deleted; the published one with its change is not saved again
+run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, text, state, created) VALUES
+    ('com_probe.item', 26, {$ids['anna']}, 'anna', 5, 'Published', 1, '2026-01-01 10:00:00'),
+    ('com_probe.item', 25, {$ids['anna']}, 'anna', 2, 'Waiting', 0, '2026-02-01 10:00:00'),
+    ('com_probe.item', 25, {$ids['boris']}, 'boris', 4, NULL, 1, '2026-01-01 10:00:00')");
+$folded = (int) one("SELECT id FROM #__mucronixreviews_reviews WHERE item_id = 25 AND user_id = {$ids['anna']}");
+$went   = (int) one("SELECT id FROM #__mucronixreviews_reviews WHERE item_id = 25 AND user_id = {$ids['boris']}");
+@unlink($probeLog);
+inside('$service->moveReviews("com_probe.item", 25, 26);');
+check('T9: moved with moderation: the review gone into a change told once as deleted, the review that moved', [[['e' => 'delete', 'ids' => [$folded], 'items' => ['com_probe.item.25']]], [['move', $went, 'com_probe.item.26', false, 1]]], [$only($events(), 'delete'), array_map(fn ($e) => [$e['origin'], $e['id'], $e['item'], $e['new'], $e['previous']], $only($events(), 'save'))]);
 
 // Deleted, however
 $deletedBy = function (string $code) use ($probeLog, $events, $only): array {
@@ -189,6 +209,147 @@ check('T10: deleted by a moderator', ['deleted', ['reply' => null, 'dated' => '0
 $tryReply($token, $adminId, 'Once more');
 check('T10: refused to delete: a user without the right', [true, 'Once more'], [str_contains(inside($as('anna') . $token . 'try { $service->deleteReply(' . $id . ', ' . $ids['anna'] . '); } catch (Throwable $e) { echo get_class($e); }'), 'ReviewException'), one("SELECT reply FROM #__mucronixreviews_reviews WHERE id = $id")]);
 
+// ---------------------------------------------------------------- T10: the mark of a reply the author changed the review after (since 1.3.0)
+// Every way a rating or a text of the author becomes the published one: saved by the author, a change taken from the
+// list or in the form; a moderator alone, a change that waits or is rejected never marks. No text is NULL or empty,
+// both the same; no reply is NULL or empty, both the same.
+wipe();
+options(['moderation' => 'none', 'allowed_groups' => [2, 8]]);
+$sqlOf = fn ($v): string => $v === null ? 'NULL' : "'" . $GLOBALS['db']->real_escape_string((string) $v) . "'";
+/** A review of a user on an object, as given, with a reply unless said; its id */
+$put = function (array $set, int $item = 1, string $user = 'anna') use ($ids, $sqlOf): int {
+    run("DELETE FROM #__mucronixreviews_reviews WHERE context = 'com_probe.item' AND item_id = $item AND user_id = {$ids[$user]}");
+    $row = ['context' => 'com_probe.item', 'item_id' => $item, 'user_id' => $ids[$user], 'username' => $user]
+        + $set + ['rating' => 4, 'text' => 'Said', 'state' => 1, 'created' => '2026-01-01 10:00:00', 'reply' => 'Thanks', 'reply_created' => '2026-01-02 10:00:00', 'reply_outdated' => 0];
+    run('INSERT INTO #__mucronixreviews_reviews (' . implode(', ', array_keys($row)) . ') VALUES (' . implode(', ', array_map($sqlOf, $row)) . ')');
+
+    return (int) one("SELECT id FROM #__mucronixreviews_reviews WHERE context = 'com_probe.item' AND item_id = $item AND user_id = {$ids[$user]}");
+};
+$markOf = fn (int $id): array => array_map(fn ($v) => $v === null ? null : (string) $v, rows("SELECT reply_outdated, rating, text, reply, reply_created FROM #__mucronixreviews_reviews WHERE id = $id")[0] ?? []);
+$waits  = ['pending_rating' => 4, 'pending_text' => 'Said more', 'pending_created' => '2026-01-03 10:00:00'];
+
+// Saved by the author (moderation none: published at once)
+$byAuthor = function (array $stored, int $rating, string $text) use ($put, $anna8, $markOf): array {
+    $id       = $put($stored);
+    [$status] = $anna8->review(['context' => 'com_probe.item', 'item_id' => 1, 'rating' => $rating, 'text' => $text]);
+
+    return [$status, $markOf($id)['reply_outdated'] ?? 'gone'];
+};
+foreach ([
+    'another rating'                        => [[], 3, 'Said', '1'],
+    'nothing changed'                       => [[], 4, 'Said', '0'],
+    'a text in letters of another case'     => [[], 4, 'said', '1'],
+    'stars only, then a text'               => [['text' => null], 4, 'Now words', '1'],
+    'a text, then taken away'               => [[], 4, '', '1'],
+    'stars only stored as NULL, saved empty' => [['text' => null], 4, '', '0'],
+    'stars only stored empty, saved empty'  => [['text' => ''], 4, '', '0'],
+    'no reply (NULL)'                       => [['reply' => null, 'reply_created' => null], 3, 'Said', '0'],
+    'no reply (empty)'                      => [['reply' => '', 'reply_created' => null], 3, 'Said', '0'],
+    'marked before, saved unchanged'        => [['reply_outdated' => 1], 4, 'Said', '1'],
+] as $name => [$stored, $rating, $text, $mark]) {
+    check("T10 mark: saved by the author: $name", [200, $mark], $byAuthor($stored, $rating, $text));
+}
+
+options(['moderation' => 'all', 'allowed_groups' => [2, 8]]);
+$id = $put([]);
+$anna8->review(['context' => 'com_probe.item', 'item_id' => 1, 'rating' => 2, 'text' => 'Said other']);
+check('T10 mark: saved by the author, the change waits: no mark yet', ['0', '4', 'Said', '2', 'Said other'], [$markOf($id)['reply_outdated'], $markOf($id)['rating'], $markOf($id)['text'], (string) one("SELECT pending_rating FROM #__mucronixreviews_reviews WHERE id = $id"), (string) one("SELECT pending_text FROM #__mucronixreviews_reviews WHERE id = $id")]);
+options(['moderation' => 'none', 'allowed_groups' => [2, 8]]);
+
+// A change taken from the list (Publish, Reject)
+$fromList = function (array $stored, string $task) use ($put, $admin8, $markOf, $waits): array {
+    $id = $put($stored + $waits);
+    action($admin8, $task, [$id]);
+
+    return [$markOf($id)['reply_outdated'], (string) one("SELECT pending_created IS NULL FROM #__mucronixreviews_reviews WHERE id = $id")];
+};
+foreach ([
+    'another text'                          => [['pending_text' => 'Said more'], 'publish', '1'],
+    'another rating, the same text'         => [['pending_rating' => 2, 'pending_text' => 'Said'], 'publish', '1'],
+    'a text in letters of another case'     => [['pending_text' => 'said'], 'publish', '1'],
+    'stars only, then a text'               => [['text' => null, 'pending_text' => 'Words'], 'publish', '1'],
+    'a text, then taken away'               => [['pending_text' => null], 'publish', '1'],
+    'stars only, NULL and empty the same'   => [['text' => null, 'pending_text' => ''], 'publish', '0'],
+    'rejected'                              => [[], 'reject', '0'],
+    'no reply (NULL)'                       => [['reply' => null, 'reply_created' => null], 'publish', '0'],
+    'no reply (empty)'                      => [['reply' => '', 'reply_created' => null], 'publish', '0'],
+] as $name => [$stored, $task, $mark]) {
+    check("T10 mark: a change taken from the list: $name", [$mark, '1'], $fromList($stored, $task));
+}
+
+// A change taken in the form: the author's change is compared, not the text as the moderator corrected it
+$inForm = function (array $stored, array $fields) use ($put, $admin8, $markOf): array {
+    $id = $put($stored);
+    $admin8->get("administrator/index.php?option=com_mucronixreviews&task=review.edit&id=$id");
+    $admin8->request('POST', "administrator/index.php?option=com_mucronixreviews&layout=edit&id=$id", ['task' => 'review.save', 'jform' => $fields + ['id' => $id, 'state' => '1', 'pending_created' => (string) one("SELECT pending_created FROM #__mucronixreviews_reviews WHERE id = $id")], $admin8->token => 1]);
+    $admin8->get("administrator/index.php?option=com_mucronixreviews&task=review.cancel&id=$id");
+    $row = $markOf($id);
+
+    return [$row['reply_outdated'], $row['rating'], $row['text'], (string) one("SELECT pending_created IS NULL FROM #__mucronixreviews_reviews WHERE id = $id")];
+};
+foreach ([
+    'another text, corrected back to the published one' => [$waits, ['rating' => '4', 'text' => 'Said'], ['1', '4', 'Said', '1']],
+    'another rating, the same text'         => [['pending_rating' => 2, 'pending_text' => 'Said'] + $waits, ['rating' => '2', 'text' => 'Said'], ['1', '2', 'Said', '1']],
+    'stars only, then a text'               => [['text' => null, 'pending_text' => 'Words'] + $waits, ['rating' => '4', 'text' => 'Words'], ['1', '4', 'Words', '1']],
+    'a text, then taken away'               => [['pending_text' => null] + $waits, ['rating' => '4', 'text' => ''], ['1', '4', null, '1']],
+    'NULL and empty the same, the moderator wrote a text' => [['text' => null, 'pending_text' => ''] + $waits, ['rating' => '4', 'text' => 'Fixed'], ['0', '4', 'Fixed', '1']],
+    'rejected'                              => [$waits, ['rating' => '4', 'text' => 'Said more', 'state' => '-1'], ['0', '4', 'Said', '1']],
+    'no change waits, the moderator changes the text' => [[], ['rating' => '3', 'text' => 'Corrected'], ['0', '3', 'Corrected', '1']],
+] as $name => [$stored, $fields, $expected]) {
+    check("T10 mark: in the form: $name", $expected, $inForm($stored, $fields));
+}
+
+// The reply saved again or deleted: the mark goes, the date of the first reply stays
+$id = $put(['reply_outdated' => 1]);
+trim(inside($token . '$service->saveReply(' . $id . ', ' . $adminId . ', "Thanks");'));
+check('T10 mark: the same reply saved again: the mark goes, the date stays', ['0', 'Thanks', '2026-01-02 10:00:00'], [$markOf($id)['reply_outdated'], $markOf($id)['reply'], $markOf($id)['reply_created']]);
+$id = $put(['reply_outdated' => 1]);
+trim(inside($token . '$service->deleteReply(' . $id . ', ' . $adminId . ');'));
+check('T10 mark: the reply deleted: no reply, no mark', ['0', null, null], [$markOf($id)['reply_outdated'], $markOf($id)['reply'], $markOf($id)['reply_created']]);
+
+// Replaced by an import: the reply stays, marked when the rating or the text is another
+$imported = function (array $stored, array $row) use ($put, $ids, $markOf): array {
+    $id = $put($stored);
+    inside('$service->importReviews("com_probe.item", [' . var_export($row + ['item_id' => 1, 'user_id' => $ids['anna'], 'username' => 'anna', 'created' => '2026-06-01 10:00:00'], true) . ']);');
+
+    return [$markOf($id)['reply_outdated'], $markOf($id)['reply']];
+};
+check('T10 mark: replaced by an import with another text', ['1', 'Thanks'], $imported([], ['rating' => 4, 'text' => 'Imported']));
+check('T10 mark: replaced by an import with the same rating and text', ['0', 'Thanks'], $imported([], ['rating' => 4, 'text' => 'Said']));
+check('T10 mark: replaced by an import, stars only, NULL and empty the same', ['0', 'Thanks'], $imported(['text' => null], ['rating' => 4, 'text' => '']));
+check('T10 mark: replaced by an import, an empty reply is none', ['0', ''], $imported(['reply' => '', 'reply_created' => null], ['rating' => 2, 'text' => 'Imported']));
+
+// Two objects joined (moveReviews): a review that stays without a reply takes the reply of the one that goes, with its
+// date; nobody is told of a reply, no email
+wipe();
+@unlink($probeLog);
+$moved = function (array $from, array $to) use ($put, $markOf): array {
+    $put($from, 31);
+    $kept = $put($to, 32);
+    inside('$service->moveReviews("com_probe.item", 31, 32);');
+    $id = (int) one("SELECT id FROM #__mucronixreviews_reviews WHERE context = 'com_probe.item' AND item_id = 32");
+
+    return [$id === $kept ? 'the one there' : 'the one moved', (int) one("SELECT COUNT(*) FROM #__mucronixreviews_reviews WHERE context = 'com_probe.item' AND item_id IN (31, 32)"), $markOf($id)];
+};
+$replyOf = fn (string $outdated, string $rating, ?string $text, string $reply = 'Thanks', string $date = '2026-01-02 10:00:00'): array => ['reply_outdated' => $outdated, 'rating' => $rating, 'text' => $text, 'reply' => $reply, 'reply_created' => $date];
+foreach ([
+    'the later published, the reply only on the earlier, another text' => [['text' => 'Old words', 'rating' => 5], ['text' => 'New words', 'created' => '2026-02-01 10:00:00', 'reply' => null, 'reply_created' => null], ['the one there', 1, $replyOf('1', '4', 'New words')]],
+    'the same rating and text: the mark of the reply as it was'       => [['reply_outdated' => 1], ['created' => '2026-02-01 10:00:00', 'reply' => null, 'reply_created' => null], ['the one there', 1, $replyOf('1', '4', 'Said')]],
+    'the same rating and text, no mark'                               => [[], ['created' => '2026-02-01 10:00:00', 'reply' => null, 'reply_created' => null], ['the one there', 1, $replyOf('0', '4', 'Said')]],
+    'stars only on both, NULL and empty the same'                     => [['text' => null], ['text' => '', 'created' => '2026-02-01 10:00:00', 'reply' => null, 'reply_created' => null], ['the one there', 1, $replyOf('0', '4', '')]],
+    'a reply on both: the one that stays keeps its own'               => [['reply' => 'Gone reply'], ['created' => '2026-02-01 10:00:00', 'reply' => 'Mine', 'reply_created' => '2026-02-02 10:00:00'], ['the one there', 1, $replyOf('0', '4', 'Said', 'Mine', '2026-02-02 10:00:00')]],
+    'the later rejected goes, its reply to the published one'         => [['text' => 'Later', 'state' => -1, 'created' => '2026-02-01 10:00:00'], ['reply' => null, 'reply_created' => null], ['the one there', 1, $replyOf('1', '4', 'Said')]],
+    'the later on moderation becomes the change, its reply to the published one' => [['text' => 'Waiting', 'state' => 0, 'rating' => 2, 'created' => '2026-02-01 10:00:00'], ['text' => 'Published', 'rating' => 5, 'reply' => null, 'reply_created' => null], ['the one there', 1, $replyOf('1', '5', 'Published')]],
+    'the later on moderation with the same text: its rating at once, the reply of the published one marked' => [['state' => 0, 'rating' => 2, 'reply' => null, 'reply_created' => null, 'created' => '2026-02-01 10:00:00'], ['rating' => 5], ['the one there', 1, $replyOf('1', '2', 'Said')]],
+    'the later on moderation, the published one has the reply: no mark until the change is taken' => [['text' => 'Waiting', 'state' => 0, 'rating' => 2, 'reply' => null, 'reply_created' => null, 'created' => '2026-02-01 10:00:00'], ['text' => 'Published', 'rating' => 5], ['the one there', 1, $replyOf('0', '5', 'Published')]],
+] as $name => [$from, $to, $expected]) {
+    check("T10 mark: joined: $name", $expected, $moved($from, $to));
+}
+$kept = (int) one("SELECT id FROM #__mucronixreviews_reviews WHERE context = 'com_probe.item' AND item_id = 32");
+action($admin8, 'publish', [$kept]);
+check('T10 mark: joined, the change taken then: marked', $replyOf('1', '2', 'Waiting'), $markOf($kept));
+check('T10 mark: joined: nobody told of a reply (no email)', [], $only($events(), 'reply'));
+
 // ---------------------------------------------------------------- T11: import
 wipe();
 // An account of its own: the run deletes some of the others before
@@ -206,6 +367,9 @@ $rows = [
     'rating'   => ['item_id' => 1, 'user_id' => null, 'username' => 'x', 'rating' => 6, 'created' => '2026-01-01'],
     'future'   => ['item_id' => 1, 'user_id' => null, 'username' => 'x', 'rating' => 4, 'created' => '2099-01-01'],
     'no date'  => ['item_id' => 1, 'user_id' => null, 'username' => 'x', 'rating' => 4],
+    // since 1.3.0: the zero date of MySQL and a day the month has not are not dates (PHP takes them for other days)
+    'zero date' => ['item_id' => 1, 'user_id' => null, 'username' => 'x', 'rating' => 4, 'created' => '0000-00-00 00:00:00'],
+    'no day'   => ['item_id' => 1, 'user_id' => null, 'username' => 'x', 'rating' => 4, 'created' => '2026-02-30 10:00:00'],
     'gone'     => ['item_id' => 1, 'user_id' => 999999, 'username' => 'x', 'rating' => 4, 'created' => '2026-01-01'],
     'item'     => ['item_id' => 0, 'user_id' => null, 'username' => 'x', 'rating' => 4, 'created' => '2026-01-01'],
     'state'    => ['item_id' => 1, 'user_id' => null, 'username' => 'x', 'rating' => 4, 'created' => '2026-01-01', 'state' => 7],
@@ -222,6 +386,8 @@ check('T11: the result of every row, in their order', [
     'rating'   => ['id' => null, 'result' => 'skipped', 'reason' => 'rating'],
     'future'   => ['id' => null, 'result' => 'skipped', 'reason' => 'date'],
     'no date'  => ['id' => null, 'result' => 'skipped', 'reason' => 'date'],
+    'zero date' => ['id' => null, 'result' => 'skipped', 'reason' => 'date'],
+    'no day'   => ['id' => null, 'result' => 'skipped', 'reason' => 'date'],
     'gone'     => ['id' => null, 'result' => 'skipped', 'reason' => 'user'],
     'item'     => ['id' => null, 'result' => 'skipped', 'reason' => 'item'],
     'state'    => ['id' => null, 'result' => 'skipped', 'reason' => 'state'],
@@ -254,9 +420,20 @@ check('T12: the list of the administrator', [1, 1], [
     preg_match('~gone account\s*<div class="text-muted">account deleted</div>~', $list),
 ]);
 $schema = json_decode(inside('$app->loadLanguage(); echo json_encode($app->bootComponent("com_mucronixreviews")->getSchemaBuilder()->getRatingSchema("com_probe.item", 1, \'<span data-mxr-summary="com_probe.item.1"></span><ol data-mxr-list="com_probe.item.1"></ol>\'));'), true);
+// the edit form of the administrator asks the plugins as the list does (since 1.3.0)
+$authorInForm9 = function (int $id) use ($admin8): string {
+    $body = $admin8->get("administrator/index.php?option=com_mucronixreviews&task=review.edit&id=$id");
+    $admin8->get('administrator/index.php?option=com_mucronixreviews&task=review.cancel');
+
+    return preg_match('~<dt>Author</dt>\s*<dd class="text-break">(.*?)</dd>~s', $body, $m) ? trim(preg_replace('~\s+~', ' ', strip_tags($m[1]))) : 'no author in the form';
+};
+check('T12: the edit form: signed without the mark of a deleted account, the deleted account with it, an account as it is', ['Signed Guest buyer', 'gone account (account deleted)', 'anna'], [
+    $authorInForm9($idOf("username = 'Guest buyer'")), $authorInForm9($idOf("username = 'gone account'")), $authorInForm9($idOf("user_id = {$ids['anna']}")),
+]);
 check('T12: the markup', ['New there' => 'anna', 'Fine see https://example.com' => 'Signed Guest buyer', 'Was here' => 'gone account'], array_column(array_map(fn ($r) => ['t' => $r['reviewBody'], 'a' => $r['author']['name']], $schema['review'] ?? []), 'a', 't'));
 $probeSet([]);
 check('T12: without the plugin, as before', 'anna|Guest buyer|gone account', inside('echo implode("|", array_map(fn ($r) => $r->author, $service->getReviews("com_probe.item", 1)));'));
+check('T12: the edit form without the plugin, as before: the username kept and the mark of a deleted account', 'Guest buyer (account deleted)', $authorInForm9($idOf("username = 'Guest buyer'")));
 options([]);
 
 // ---------------------------------------------------------------- T13: changed by a moderator

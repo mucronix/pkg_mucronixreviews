@@ -33,7 +33,11 @@ return [
     'ui-button'         => [$layouts . 'form.php', '<span class="mxr-form__button<?php echo $more(\'button\'); ?>">', '<span class="mxr-form__button">'],
     'ui-submit'         => [$layouts . 'form.php', '<button type="submit" class="mxr-submit<?php echo $more(\'submit\'); ?>">', '<button type="submit" class="mxr-submit">'],
     'ui-textarea'       => [$layouts . 'form.php', '<textarea class="mxr-textarea<?php echo $more(\'textarea\'); ?>"', '<textarea class="mxr-textarea"'],
-    'ui-notice'         => [$layouts . 'notice.php', '<div class="mxr-notice<?php echo $more(\'notice\'); ?>">', '<div class="mxr-notice">'],
+    // Since 1.3.0: the button Cancel of the form, hidden until the script, a grey button of its own in every look
+    'ui-cancel-gone'    => [$layouts . 'form.php', "<button type=\"button\" class=\"mxr-cancel\" hidden><?php echo \$this->escape(Text::_('COM_MUCRONIXREVIEWS_FORM_CANCEL')); ?></button>", ''],
+    'ui-cancel-shown'   => [$layouts . 'form.php', '<button type="button" class="mxr-cancel" hidden>', '<button type="button" class="mxr-cancel">'],
+    'ui-cancel-uikit'   => [$layouts . 'form.php', '<button type="button" class="mxr-cancel" hidden>', '<button type="button" class="mxr-cancel<?php echo $more(\'button\'); ?>" hidden>'],
+    'ui-notice'       => [$layouts . 'notice.php', '<div class="mxr-notice<?php echo $more(\'notice\'); ?>">', '<div class="mxr-notice">'],
     'ui-block'          => [$layouts . 'block.php', "<?php echo \$ui['kit'] !== '' ? ' mxr-block--' . \$this->escape(\$ui['kit']) : ''; ?>", ''],
     'ui-failure'        => [$layouts . 'block.php', 'data-mxr-failure="<?php echo $this->escape($ui[\'error\']); ?>"', 'data-mxr-failure=""'],
     'id-article'        => [$yoo . 'Element.php', "if (\$context === '' && \$itemId > 0) {", 'if (false) {'],

@@ -1,1 +1,8 @@
+plugin/mucronixreviews/distribution
 plugin/mucronixreviews/djcatalog2
+plugin/mucronixreviews/djcatalog2buyermail
+plugin/mucronixreviews/djcatalog2buyers
+plugin/mucronixreviews/djcatalog2import
+plugin/mucronixreviews/djcatalog2schema
+plugin/mucronixreviews/reply
+plugin/task/mucronixreviews

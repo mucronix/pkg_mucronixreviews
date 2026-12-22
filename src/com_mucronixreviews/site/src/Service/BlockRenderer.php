@@ -63,6 +63,34 @@ class BlockRenderer
     public const PLACE = 'mucronixreviews:block:';
 
     /**
+     * A link that leads to the form of an object (an email that asks for a review, since 1.3.0):
+     * ?mxr_review=<the id of the object>#mxr-review. The form of that object comes open, or, for a guest, the text that
+     * asks to log in, and the id FRAGMENT is on it: the browser goes there itself, no script is needed. After logging in
+     * the guest comes back to the same address, so to the open form. Nothing of it when the object takes no review from
+     * this user any more (a review left since, the object closed): the page as it is.
+     *
+     * @var    string
+     * @since  1.3.0
+     */
+    public const OPEN = 'mxr_review';
+
+    /**
+     * The id the form, or the text for a guest, has when a link leads to it
+     *
+     * @var    string
+     * @since  1.3.0
+     */
+    public const FRAGMENT = 'mxr-review';
+
+    /**
+     * Whether the form a link leads to was made: the id is on the first one only
+     *
+     * @var    boolean
+     * @since  1.3.0
+     */
+    private bool $opened = false;
+
+    /**
      * The objects whose whole block is on the page: one for a page, however it is put there
      *
      * @var    boolean[]
@@ -394,8 +422,23 @@ class BlockRenderer
             return '';
         }
 
+        $open = $this->linkedTo($context, $itemId);
+
         if ($user->guest) {
-            return $this->notice($this->guestText($return));
+            // Back from logging in to the form the link led to
+            $back = $open ? $this->withLink($return, $itemId) : $return;
+
+            // A plugin may refuse a guest too: a reason with words in [ ] takes the place of the text of a guest, the
+            // words the link to log in; a reason without them is not shown to a guest, who is asked to log in (since 1.3.0)
+            $refusal = $this->reviews->refusalOf($context, $itemId, $user);
+
+            if ($refusal !== null && preg_match('~\[[^\[\]]+\]~', $refusal)) {
+                $login = htmlspecialchars(Route::_('index.php?option=com_users&view=login&return=' . urlencode(base64_encode($back)), false), ENT_QUOTES, 'UTF-8');
+
+                return $this->notice(preg_replace_callback('~\[([^\[\]]+)\]~', static fn (array $m): string => '<a href="' . $login . '">' . $m[1] . '</a>', htmlspecialchars($refusal, ENT_QUOTES, 'UTF-8')), $open);
+            }
+
+            return $this->notice($this->guestText($back), $open);
         }
 
         if (!$this->reviews->isAllowed($user)) {
@@ -417,6 +460,8 @@ class BlockRenderer
         }
 
         $kept = $this->takeKept($context, $itemId);
+        // A link opens the form of a review not left yet; one left since: the page as it is
+        $open = $open && $existing === null;
 
         return $this->layout(
             'form',
@@ -427,16 +472,41 @@ class BlockRenderer
                 'context'   => $context,
                 'itemId'    => $itemId,
                 'isEdit'    => $existing !== null,
-                'unshown'   => $existing === null || $existing->state === ModerationRules::PUBLISHED ? '' : ($existing->state === ModerationRules::PENDING ? 'pending' : 'hidden'),
-                'isOpen'    => $kept !== null,
+                'unshown'   => $this->unshown($existing),
+                'isOpen'    => $kept !== null || $open,
+                'anchorId'  => $open ? $this->takeFragment() : '',
                 'showList'  => $showList,
-                'rating'    => (int) ($kept['rating'] ?? $existing->rating ?? 0),
-                'text'      => (string) ($kept['text'] ?? $existing->text ?? ''),
+                // A change that waits is what the author sees (since 1.3.0)
+                'rating'    => (int) ($kept['rating'] ?? $existing->pending_rating ?? $existing->rating ?? 0),
+                'text'      => (string) ($kept['text'] ?? ($existing !== null && $existing->pending_created !== null ? $existing->pending_text : $existing->text ?? '')),
                 'textMode'  => $settings->textMode(),
                 'textMin'   => $settings->textMin(),
                 'textMax'   => $settings->textMax(),
             ]
         );
+    }
+
+    /**
+     * Why the review of the author is not shown as the author sees it in the form.
+     *
+     * @param   object|null  $existing  The review of the author, from ReviewService::getUserReview()
+     *
+     * @return  string  pending, edit_pending (a change of the published review waits, since 1.3.0), hidden (rejected,
+     *                  in the trash, spam), or empty
+     *
+     * @since   1.3.0
+     */
+    private function unshown(?object $existing): string
+    {
+        if ($existing === null) {
+            return '';
+        }
+
+        if ($existing->state === ModerationRules::PUBLISHED) {
+            return $existing->pending_created === null ? '' : 'edit_pending';
+        }
+
+        return $existing->state === ModerationRules::PENDING ? 'pending' : 'hidden';
     }
 
     /**
@@ -475,9 +545,65 @@ class BlockRenderer
      *
      * @since   0.3.0
      */
-    private function notice(string $html): string
+    private function notice(string $html, bool $open = false): string
     {
-        return $this->layout('notice', ['html' => $html]);
+        return $this->layout('notice', ['html' => $html, 'anchorId' => $open ? $this->takeFragment() : '']);
+    }
+
+    /**
+     * Whether the address of the page is a link to the form of this object (OPEN): the id in it is the one of the
+     * object or of another with the same reviews (a version in another language, a child product)
+     *
+     * @param   string   $context  The type of the object
+     * @param   integer  $itemId   The id of the object
+     *
+     * @return  boolean
+     *
+     * @since   1.3.0
+     */
+    private function linkedTo(string $context, int $itemId): bool
+    {
+        $linked = Factory::getApplication()->getInput()->getInt(self::OPEN, 0);
+
+        return $linked > 0 && ($linked === $itemId || $this->contexts->canonical($context, $linked) === $this->contexts->canonical($context, $itemId));
+    }
+
+    /**
+     * The id FRAGMENT, for the first form a link leads to; empty after it
+     *
+     * @return  string
+     *
+     * @since   1.3.0
+     */
+    private function takeFragment(): string
+    {
+        if ($this->opened) {
+            return '';
+        }
+
+        $this->opened = true;
+
+        return self::FRAGMENT;
+    }
+
+    /**
+     * The address made a link to the form of the object: OPEN with its id, #FRAGMENT. The address to come back to is
+     * the one of the object (for an article its own address), which the link may not be.
+     *
+     * @param   string   $url     The address
+     * @param   integer  $itemId  The id of the object
+     *
+     * @return  string
+     *
+     * @since   1.3.0
+     */
+    private function withLink(string $url, int $itemId): string
+    {
+        $url = (string) preg_replace('~#.*$~s', '', $url);
+        $url = (string) preg_replace('~([?&])' . self::OPEN . '=[^&]*&?~', '$1', $url);
+        $url = rtrim($url, '?&');
+
+        return $url . (str_contains($url, '?') ? '&' : '?') . self::OPEN . '=' . $itemId . '#' . self::FRAGMENT;
     }
 
     /**

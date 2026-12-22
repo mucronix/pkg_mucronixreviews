@@ -7,6 +7,11 @@
 			filter="uint"
 		/>
 		<field
+			name="pending_created"
+			type="hidden"
+			filter="string"
+		/>
+		<field
 			name="rating"
 			type="list"
 			label="COM_MUCRONIXREVIEWS_FIELD_RATING_LABEL"

@@ -9,6 +9,31 @@
 	<changelog>
 		<element>pkg_mucronixreviews</element>
 		<type>package</type>
+		<version>1.3.0</version>
+		<addition>
+			<item>A published review no longer disappears while a moderator looks at its changed text. Until the change is accepted, visitors see the published version, and the stars and the statistics count it. Publish accepts the change. Reject drops it, and the review stays published as it was, so the earlier text is no longer lost. In the list of reviews such a review is marked "Change awaiting approval" and is found with the filter Pending; its edit form shows the change and the published version. The author sees the change in the form with a note; sending the form again replaces it without a second email. Changing only the stars, or sending the published text back, applies at once. Without moderation a change is published at once, unless its text has a link to be moderated or a stop word.</item>
+			<item>When an email to moderators cannot be sent, the reason is always written to the log administrator/logs/com_mucronixreviews.php, with nothing to turn on. Each line has the time, the number of the review and the reason, including what the mail program says, such as the answer of the mail server. A review with nobody to send to, and one left out by the limit of an hour, get a line too. The log holds no text of a review, no email address and no name.</item>
+			<item>A form of a review can be given a direct link: it opens the form and scrolls to it, and a guest comes back to the form after logging in. How to make the address is in "For developers" in the documentation.</item>
+		</addition>
+		<change>
+			<item>These failures are no longer written to the Joomla log of the category com_mucronixreviews that can be turned on in the Global Configuration.</item>
+			<item>Long reviews are easier to read on a wide page: the lines of the text of a review are no longer than about 80 letters, and on a phone or in a narrow column the text still takes all the width there is.</item>
+			<item>The links "Log in" and "register" in the block of reviews now look like buttons, so a visitor sees that they can be pressed.</item>
+			<item>The form of a review shows one button that stands out at a time: once it is open, the button that opened it is hidden, Send (Save) is the main button, and Cancel beside it closes the form. What was entered stays in the form until the page is loaded again. Enter on the stars no longer sends the form. After a review is sent, the message stays below a header of the template that stays at the top of the page (--mxr-scroll-offset), like the form a link leads to.</item>
+			<item>The email to moderators names a change of a published review as its reason and shows the new text. The number of pending reviews and the limit of emails of an hour count the changes.</item>
+			<item>For developers: moveReviews() takes the changes into account. A published review gives way only to a published one: a later pending review of the same user becomes the change awaiting approval of the published one, and a later rejected review, or one in the trash or marked as spam, is removed.</item>
+		</change>
+		<fix>
+			<item>In the administrator area, the link to the reviewed item in the list of reviews and in the edit form of a review no longer has the hidden text "Open %s in new window" for screen readers; it now has "Opens in a new window" after the visible name.</item>
+		</fix>
+		<note>
+			<item>If the layout form.php is overridden in the template, the note of a change that waits appears only after the override is updated from the new layout.</item>
+			<item>If the layout form.php is overridden in the template, the button Cancel appears only after the override is updated from the new layout.</item>
+		</note>
+	</changelog>
+	<changelog>
+		<element>pkg_mucronixreviews</element>
+		<type>package</type>
 		<version>1.2.0</version>
 		<addition>
 			<item>"Changed by a moderator" with the date under the text of a review whose text a moderator has changed in the administrator area. A change of only the rating or the status adds no mark, and the mark goes when the author changes the text again. The edit form of a review shows the date, and in YOOtheme Pro a review has the field "Changed by a Moderator".</item>

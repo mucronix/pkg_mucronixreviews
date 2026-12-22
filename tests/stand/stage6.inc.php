@@ -98,14 +98,15 @@ $stopEdit = function (int $was, string $old, array $fields) use ($stopAuthor, $s
     run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, text, state, created) VALUES ('com_test.item', 700, {$stopIds['sanna']}, 'sanna', 5, $text, $was, '2026-01-01')");
     $stopAuthor->review($fields + ['item_id' => 700, 'rating' => 3, 'text' => $old]);
 
-    return [(string) one('SELECT state FROM #__mucronixreviews_reviews WHERE item_id = 700'), count(mailbox())];
+    // And whether a change of the published review waits apart (since 1.3.0)
+    return [(string) one('SELECT state FROM #__mucronixreviews_reviews WHERE item_id = 700'), count(mailbox()), (string) one('SELECT pending_created IS NOT NULL FROM #__mucronixreviews_reviews WHERE item_id = 700')];
 };
 
-check('stop words, edit: the text gets one', ['0', 1], $stopEdit(1, 'Обычный текст', ['text' => 'Теперь казино']));
-check('stop words, edit: the reason of a changed one', true, str_contains(mailbox()[0]['body'] ?? '', 'The author has changed the text of the review. The text holds a stop word.'));
-check('stop words, edit: only the stars, the old text has one', ['1', 0], $stopEdit(1, 'Старое казино', []));
-check('stop words, edit: spam stays spam', ['-3', 0], $stopEdit(-3, 'Обычный текст', ['text' => 'Теперь казино']));
-check('stop words, edit: without one stays published', ['1', 0], $stopEdit(1, 'Обычный текст', ['text' => 'Другой текст']));
+check('stop words, edit: the text gets one, the change waits, the review stays published', ['1', 1, '1'], $stopEdit(1, 'Обычный текст', ['text' => 'Теперь казино']));
+check('stop words, edit: the reason of a changed one', true, str_contains(mailbox()[0]['body'] ?? '', 'The author has changed the text of a published review. The published version stays on the site until the change is accepted. The text holds a stop word.'));
+check('stop words, edit: only the stars, the old text has one', ['1', 0, '0'], $stopEdit(1, 'Старое казино', []));
+check('stop words, edit: spam stays spam', ['-3', 0, '0'], $stopEdit(-3, 'Обычный текст', ['text' => 'Теперь казино']));
+check('stop words, edit: without one stays published', ['1', 0, '0'], $stopEdit(1, 'Обычный текст', ['text' => 'Другой текст']));
 
 // A moderator's edit is not checked
 wipe();

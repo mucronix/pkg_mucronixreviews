@@ -14,11 +14,47 @@
     return url;
   };
 
-  // A button that does nothing without this script is hidden until here
+  // A button that does nothing without this script is hidden until here. A form with "Cancel" (a layout of the
+  // template made before 1.3.0 has none) hides, while open, the button that opened it
   const reveal = (root) => {
-    root.querySelectorAll('.mxr-more[hidden]').forEach((button) => {
+    root.querySelectorAll('.mxr-more[hidden], .mxr-cancel[hidden]').forEach((button) => {
       button.hidden = false;
+
+      const form = button.closest('.mxr-form');
+
+      if (button.classList.contains('mxr-cancel') && form) {
+        form.classList.add('mxr-form--js');
+      }
     });
+  };
+
+  // The stars chosen, else the first: where the keyboard goes on when the button that opened the form is hidden
+  const firstField = (form) => form.querySelector('input[name="rating"]:checked, input[name="rating"], textarea');
+
+  // "Cancel": the form closed, what was entered kept until the page is loaded again, an error message gone, the
+  // keyboard on the button that opens the form again
+  const cancel = (block, button) => {
+    const form = button.closest('.mxr-form');
+    const status = block.querySelector('.mxr-status');
+
+    if (!form) {
+      return;
+    }
+
+    form.open = false;
+
+    if (status && status.classList.contains('mxr-status--error')) {
+      const failure = (block.dataset.mxrFailure || '').split(' ').filter(Boolean);
+
+      status.textContent = '';
+      status.classList.remove(...failure, 'mxr-status--error');
+    }
+
+    const summary = form.querySelector(':scope > summary');
+
+    if (summary) {
+      summary.focus();
+    }
   };
 
   const tell = (block, message, isError) => {
@@ -128,12 +164,43 @@
     }
   });
 
+  // Enter on a star does not send the form, as the browser does for a radio button: the keyboard comes to the stars when
+  // the form opens, and an Enter held or pressed twice on the button that opened it would send it. The arrows and Space
+  // choose the stars as before; "Send" and "Save" send
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.target.matches('[data-mxr-form] input[type="radio"]')) {
+      event.preventDefault();
+    }
+  });
+
   document.addEventListener('click', (event) => {
-    const button = event.target.closest('.mxr-more');
+    const button = event.target.closest('.mxr-more, .mxr-cancel');
     const block = button && button.closest('.mxr-block');
+
+    if (block && button.classList.contains('mxr-cancel')) {
+      cancel(block, button);
+
+      return;
+    }
 
     if (block) {
       more(block, button);
+
+      return;
+    }
+
+    // The button that opened the form is hidden once it is open: the keyboard goes on with the stars
+    const summary = event.target.closest('.mxr-form--js > summary');
+    const form = summary && summary.parentElement;
+
+    if (form && !form.open) {
+      form.addEventListener('toggle', () => {
+        const field = form.open && firstField(form);
+
+        if (field) {
+          field.focus();
+        }
+      }, { once: true });
     }
   });
 

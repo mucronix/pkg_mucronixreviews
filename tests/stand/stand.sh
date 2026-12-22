@@ -16,8 +16,25 @@ MYSQL=${MYSQL:-mysql}
 # A path as the Windows programs take it, where there is cygpath
 win() { command -v cygpath >/dev/null && cygpath -m "$1" || echo "$1"; }
 
+# The programs are found, or nothing starts: without mysql the stand running is not stopped, without mysqld this one
+# does not start, and the checks would run on the database of another stand
+need() {
+  for v in "$@"; do
+    command -v "${!v}" >/dev/null 2>&1 || { echo "stand.sh: $v not found: '${!v}' (give it, e.g. $v=/d/OSPanel1/modules/...)" >&2; exit 3; }
+  done
+}
+
+# The MySQL answering on 33998 is that of the stand: SELECT @@datadir is its folder mysql-data (\ or / alike)
+owns() {
+  got=$("$MYSQL" -h127.0.0.1 -P33998 -uroot -N -r -e "SELECT @@datadir" 2>/dev/null | tr '\\' '/' | tr -s '/' | tr 'A-Z' 'a-z' | sed 's:/*$::')
+  want=$(echo "$(win "$1")/mysql-data" | tr '\\' '/' | tr -s '/' | tr 'A-Z' 'a-z' | sed 's:/*$::')
+  [ "$got" = "$want" ] || { echo "stand.sh: the database on 127.0.0.1:33998 is '${got:-none}', not that of $1 ('$want'): see $1/mysqld.log" >&2; exit 4; }
+}
+
 down() {
   "$MYSQL" -h127.0.0.1 -P33998 -uroot -e "SHUTDOWN" 2>/dev/null || true
+  # The MySQL stopped before another starts: else the new one finds the port taken and the old one answers
+  for i in $(seq 1 30); do "$MYSQL" -h127.0.0.1 -P33998 -uroot -e "SELECT 1" >/dev/null 2>&1 || break; sleep 1; done
   for p in 8097 8098 8099 8100 8101 8102; do
     if command -v taskkill >/dev/null; then
       pid=$(netstat -ano | grep "127.0.0.1:$p .*LISTENING" | awk '{print $5}' | head -1)
@@ -39,6 +56,7 @@ up() {
     "$PHP" -d error_reporting=-1 -d log_errors=1 -d error_log="$d/php-errors.log" -S 127.0.0.1:$p -t "$d/site" >"$1/php-$p.log" 2>&1 &
   done
   sleep 2
+  owns "$1"
   echo "up: $1"
 }
 
@@ -77,8 +95,8 @@ setup() {
 }
 
 case "$1" in
-  setup) setup "$2" "$3" ;;
-  up) up "$2" ;;
-  down) down ;;
+  setup) need PHP MYSQLD MYSQL; setup "$2" "$3" ;;
+  up) need PHP MYSQLD MYSQL; up "$2" ;;
+  down) need MYSQL; down ;;
   *) sed -n '2,10p' "$0" ;;
 esac

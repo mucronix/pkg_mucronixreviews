@@ -10,8 +10,10 @@
 
 require __DIR__ . '/client.php';
 
-$stand = rtrim($argv[1] ?? exit("the folder of the stand\n"), '/\\');
+$stand = rtrim($argv[1] ?? exit((print "the folder of the stand\n") + 1), '/\\');
 $site  = "$stand/site";
+require __DIR__ . '/own.inc.php';
+standOwnsDatabase($stand);
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 $db = new mysqli('127.0.0.1', 'stand', 'stand-only-pass-1', 'stand', 33998);
@@ -244,11 +246,11 @@ file_put_contents($confFile, $mailed);
 // OPcache looks at a changed file after two seconds
 sleep(3);
 
-$package = glob(__DIR__ . '/../../build/pkg_mucronixreviews-lite-*.zip')[0] ?? exit("no package in build/\n");
+$package = glob(__DIR__ . '/../../build/pkg_mucronixreviews-lite-*.zip')[0] ?? exit((print "no package in build/\n") + 1);
 $out     = (string) shell_exec('"' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" extension:install --path="' . realpath($package) . '" 2>&1');
 
 if (!str_contains($out, 'installed successfully')) {
-    exit("the package was not installed: $out\n");
+    exit((print "the package was not installed: $out\n") + 1);
 }
 
 if ($mutate !== '') {
@@ -256,7 +258,7 @@ if ($mutate !== '') {
     $code = file_get_contents("$site/$file");
 
     if (substr_count($code, $from) !== 1) {
-        exit("mutation $mutate does not apply\n");
+        exit((print "mutation $mutate does not apply\n") + 1);
     }
 
     file_put_contents("$site/$file", str_replace($from, $to, $code));
@@ -308,6 +310,10 @@ check('element: the rating in the graph of Joomla, once', 1, substr_count($html,
 $vasyl = (new Client())->login('vasyl');
 $html  = page($vasyl, $rated);
 check('element: the form for a user, with the classes of UIkit', [true, true, true, true], [parts($html)['form'], str_contains($html, '<span class="mxr-form__button uk-button uk-button-default">'), str_contains($html, '<button type="submit" class="mxr-submit uk-button uk-button-primary">'), str_contains($html, 'class="mxr-textarea uk-textarea"')]);
+$cancels = preg_match_all('~<button\b[^>]*\bclass="mxr-cancel\b[^"]*"[^>]*>~', $html, $cancel) ? $cancel[0] : [];
+check('element: the button Cancel in the form, one', 1, count($cancels));
+check('element: the button Cancel hidden until the script shows it', [true], array_map(fn ($tag) => (bool) preg_match('~\shidden[\s>=]~', $tag), $cancels));
+check('element: the button Cancel without classes of UIkit (a grey button of its own)', ['mxr-cancel'], array_map(fn ($tag) => preg_match('~\bclass="([^"]*)"~', $tag, $c) ? $c[1] : '', $cancels));
 preg_match('~<form action="([^"]*)" method="post" data-mxr-form>(.*?)</form>~s', $html, $form);
 preg_match_all('~<input type="hidden" name="([^"]+)" value="([^"]*)"~', $form[2] ?? '', $inputs, PREG_SET_ORDER);
 $fields = array_column(array_map(fn ($h) => [$h[1], html_entity_decode($h[2])], $inputs), 1, 0);

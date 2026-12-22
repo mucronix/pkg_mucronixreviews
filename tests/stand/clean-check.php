@@ -6,20 +6,41 @@
  * stand (stand.sh setup), nothing of the package installed. Not part of the package.
  *
  * Usage: php clean-check.php <folder of the stand> [<package .zip>]   (default: the package of build/)
+ *        Anything else, or a folder or package that is not there: nothing runs (exit 2).
  *        BREAK=file|table leaves a file or a table behind after the installation: the snapshot checks must turn red
  */
 
-$dir  = rtrim($argv[1] ?? exit("the folder of the stand\n"), '/\\');
-$zip  = $argv[2] ?? glob(__DIR__ . '/../../build/pkg_mucronixreviews-lite-*.zip')[0] ?? exit("no package in build/\n");
+// Required by another script, or included: nothing runs
+if (strcasecmp((string) realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')), (string) realpath(__FILE__)) !== 0) {
+    fwrite(STDERR, "clean-check.php runs only as a command of its own: nothing was run.\n");
+
+    return;
+}
+
+// <folder of the stand> [<package .zip>] and nothing else: a key, a third word, a folder or an archive that is not there
+// is refused with exit 2, before anything runs
+$usage = 'Usage: php clean-check.php <folder of the stand> [<package .zip>]';
+
+if (count($argv) < 2 || count($argv) > 3 || !is_dir((string) $argv[1]) || (isset($argv[2]) && (!is_file($argv[2]) || !str_ends_with(strtolower($argv[2]), '.zip')))) {
+    fwrite(STDERR, 'Not taken: ' . (implode(' ', array_slice($argv, 1)) ?: 'no arguments') . ". Nothing was run.\n$usage\n");
+    exit(2);
+}
+
+$dir  = rtrim($argv[1] ?? exit((print "the folder of the stand\n") + 1), '/\\');
+$zip  = $argv[2] ?? glob(__DIR__ . '/../../build/pkg_mucronixreviews-lite-*.zip')[0] ?? exit((print "no package in build/\n") + 1);
 $site = "$dir/site";
+require __DIR__ . '/own.inc.php';
+standOwnsDatabase($dir);
 $db = new mysqli('127.0.0.1', 'stand', 'stand-only-pass-1', 'stand', 33998);
 $failed = $passed = 0;
 function check(string $n, $e, $a): void { global $failed, $passed; if ($e === $a) { $passed++; echo "ok    $n\n"; return; } $failed++; echo "FAIL  $n\n  expected: " . json_encode($e) . "\n  actual:   " . substr(json_encode($a), 0, 600) . "\n"; }
 function rows(string $q): array { global $db; return $db->query(str_replace('#__', 'st_', $q))->fetch_all(MYSQLI_ASSOC); }
 function one(string $q) { return array_values(rows($q)[0] ?? [null])[0]; }
 function cli(string $c): string { global $site; return (string) shell_exec('"' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" ' . $c . ' 2>&1'); }
-function install(): string { global $zip; return cli('extension:install --path="' . realpath($zip) . '" --no-interaction'); }
-function remove(): string { global $site; $id = one("SELECT extension_id FROM #__extensions WHERE element = 'pkg_mucronixreviews'"); return (string) shell_exec('echo yes| "' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" extension:remove ' . $id . ' 2>&1'); }
+// After the files of the site change the web server of the stand needs about 2 s to see them: a page asked at once may
+// still run the old files and answer 500. Both wait 3 s before the site is asked.
+function install(): string { global $zip; $out = cli('extension:install --path="' . realpath($zip) . '" --no-interaction'); sleep(3); return $out; }
+function remove(): string { global $site; $id = one("SELECT extension_id FROM #__extensions WHERE element = 'pkg_mucronixreviews'"); $out = (string) shell_exec('echo yes| "' . PHP_BINARY . '" "' . $site . '/cli/joomla.php" extension:remove ' . $id . ' 2>&1'); sleep(3); return $out; }
 function files(): array {
     global $site; $skip = '~^(tmp|cache|administrator/cache|administrator/logs)(/|$)~'; $out = [];
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($site, FilesystemIterator::SKIP_DOTS)) as $f) {
@@ -45,6 +66,15 @@ $version = preg_replace('~^.*-([0-9.]+)\.zip$~', '$1', $zip);
 $errlog = "$dir/php-errors.log";
 @file_put_contents($errlog, '');
 
+// The probe of stage 8 left by a run that stopped at a red check (a breakage of mutants.php stops there): it writes its
+// log on every request and the snapshot of the files would never match. Nothing is taken away here: the stand is told
+$probe = one("SELECT extension_id FROM #__extensions WHERE element = 'mxrprobe' AND folder = 'mucronixreviews'");
+$probeLog = is_file("$site/mxrprobe.log");
+if ($probe || $probeLog) {
+    exit((print 'STOPPED: the probe of the checks is left on the stand (' . implode(', ', array_filter([$probe ? "the plugin mxrprobe, extension $probe" : '', $probeLog ? 'its log mxrprobe.log' : ''])) . "): a run of drive.php or of a breakage stopped before it took it away. "
+        . 'Take it away, then run again: ' . ($probe ? "php $site/cli/joomla.php extension:remove $probe; " : '') . "delete $site/mxrprobe.log (drive.php does both at its start).\n") + 1);
+}
+
 $files0 = files(); $tables0 = tables(); $ours0 = ours();
 echo 'snapshot: ' . count($files0) . ' files, ' . count($tables0) . " tables\n";
 check('before: nothing of the package', array_fill_keys(array_keys($ours0), 0), $ours0);
@@ -54,7 +84,7 @@ $out = install();
 check('install: ok, no PHP message', [true, true], [str_contains($out, '[OK]'), quiet($out)]);
 check('install: the version of the package and its parts', [$version, $version, $version, $version], array_map(fn ($r) => json_decode($r['manifest_cache'])->version, rows("SELECT manifest_cache FROM #__extensions WHERE element IN ('pkg_mucronixreviews', 'com_mucronixreviews', 'mucronixreviews') ORDER BY type, folder")));
 check('install: both plugins enabled', ['1', '1'], array_column(rows("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND type = 'plugin'"), 'enabled'));
-check('install: two tables, schema 1.2.0', [2, '1.2.0'], [count(array_diff(tables(), $tables0)), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
+check('install: two tables, schema 1.3.0', [2, '1.3.0'], [count(array_diff(tables(), $tables0)), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
 check('install: one update site, the one of GitHub', ['https://raw.githubusercontent.com/mucronix/pkg_mucronixreviews/main/update/pkg_mucronixreviews.xml'], array_column(rows("SELECT location FROM #__update_sites WHERE location LIKE '%mucronixreviews%'"), 'location'));
 check('install: the site works', 200, home());
 if (getenv('BREAK') === 'file') { file_put_contents("$site/media/leftover.txt", 'x'); }
@@ -75,7 +105,7 @@ check('uninstall, keep: the site works', 200, home());
 $out = install();
 check('install over: ok, no PHP message', [true, true], [str_contains($out, '[OK]'), quiet($out)]);
 check('install over: the data', $data, rows('SELECT * FROM #__mucronixreviews_reviews'));
-check('install over: schema 1.2.0, plugins enabled', ['1.2.0', ['1', '1']], [one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), array_column(rows("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND type = 'plugin'"), 'enabled')]);
+check('install over: schema 1.3.0, plugins enabled', ['1.3.0', ['1', '1']], [one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), array_column(rows("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND type = 'plugin'"), 'enabled')]);
 check('install over: one update site, the templates of the emails, the menu', [1, 2, 4], [ours()['update_sites'], ours()['mail'], ours()['menu']]);
 check('install over: the site works', 200, home());
 

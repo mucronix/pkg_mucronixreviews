@@ -17,6 +17,8 @@ use Joomla\CMS\Language\Language;
 use Joomla\CMS\Language\LanguageFactoryInterface;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\Mail\Exception\MailDisabledException;
+use Joomla\CMS\Mail\Mail;
+use Joomla\CMS\Mail\MailerFactoryInterface;
 use Joomla\CMS\Mail\MailHelper;
 use Joomla\CMS\Mail\MailTemplate;
 use Joomla\CMS\Uri\Uri;
@@ -98,11 +100,24 @@ final class ModeratorMail
 
         $app = Factory::getApplication();
 
+        // What the log of the emails must never show (since 1.3.0)
+        $private = [];
+
         try {
+            $author     = Factory::getContainer()->get(UserFactoryInterface::class)->loadUserById($userId);
+            $private    = [(string) $author->name, (string) $author->username, (string) $author->email];
             $recipients = $this->recipients($userId);
 
             if (!$recipients) {
+                // Nobody gets it: no moderator of the groups receives system emails, no address is added (since 1.3.0)
+                MailLog::failure($result->id, 'not sent: no recipients', Log::WARNING);
+
                 return 0;
+            }
+
+            foreach ($recipients as $email => $name) {
+                $private[] = (string) $email;
+                $private[] = (string) $name;
             }
 
             $tag      = (string) ComponentHelper::getParams('com_languages')->get('administrator', 'en-GB');
@@ -112,6 +127,8 @@ final class ModeratorMail
             $limit    = $this->settings->notifyHourly();
 
             if ($limit > 0 && $waiting > $limit + 1) {
+                MailLog::failure($result->id, 'not sent: limit (' . $waiting . ' waiting this hour, limit ' . $limit . ')', Log::WARNING);
+
                 return 0;
             }
 
@@ -121,36 +138,73 @@ final class ModeratorMail
 
             $data = $template === self::TEMPLATE ? $this->reviewData($language, $result, $context, $itemId, $userId, $rating) : ['count' => (string) $limit];
 
+            $private[] = (string) ($data['text'] ?? '');
+            $private[] = (string) ($data['author'] ?? '');
+
             $data['sitename'] = (string) $app->get('sitename');
             $data['list_url'] = Uri::root() . 'administrator/index.php?option=com_mucronixreviews&view=reviews&filter[state]=0';
         } catch (\Throwable $e) {
-            Log::add('Email to the moderators: ' . $e->getMessage(), Log::ERROR, 'com_mucronixreviews');
+            MailLog::failure($result->id, 'not sent: ' . \get_class($e) . ': ' . $e->getMessage(), Log::ERROR, $private);
 
             return 0;
         }
 
-        $sent = 0;
+        $sent   = 0;
+        $number = 0;
+        $count  = \count($recipients);
 
         // One email to each address: the moderators do not see one another's address
         foreach ($recipients as $email => $name) {
+            $number++;
+            $mailer = null;
+
             try {
-                $mail = new MailTemplate($template, $tag);
+                // A mailer of its own, so that its reason can be read when the email does not go out (since 1.3.0)
+                $mailer = Factory::getContainer()->get(MailerFactoryInterface::class)->createMailer();
+                $mailer = $mailer instanceof Mail ? $mailer : null;
+                $mail   = new MailTemplate($template, $tag, $mailer);
                 $mail->addRecipient($email, $name);
                 $mail->addUnsafeTags(['sitename', 'reason', 'object', 'author', 'rating', 'text', 'count']);
                 $mail->addTemplateData($data);
 
                 if ($mail->send()) {
                     $sent++;
+                } else {
+                    MailLog::failure($result->id, "recipient $number of $count not sent: the mailer returned false" . self::detail($mailer, ''), Log::ERROR, $private);
                 }
             } catch (MailDisabledException) {
                 // "Send Mail" is off in the Global Configuration: the site sends no email at all, that is no failure
                 return $sent;
             } catch (\Throwable $e) {
-                Log::add('Email to the moderators, ' . $email . ': ' . $e->getMessage(), Log::ERROR, 'com_mucronixreviews');
+                MailLog::failure($result->id, "recipient $number of $count not sent: " . \get_class($e) . ': ' . $e->getMessage() . self::detail($mailer, $e->getMessage()), Log::ERROR, $private);
             }
         }
 
         return $sent;
+    }
+
+    /**
+     * What the mailer says of the failure beyond what is written already: the answer of the server or the reason of
+     * the connection, which the message of an exception often leaves out. What the message says already is not said
+     * twice. The log cleans it as the rest.
+     *
+     * @param   ?Mail   $mailer   The mailer of the email, null if it was not made
+     * @param   string  $already  The message written already, of the exception
+     *
+     * @return  string  " (…)", or empty
+     *
+     * @since   1.3.0
+     */
+    private static function detail(?Mail $mailer, string $already): string
+    {
+        $info    = $mailer === null ? '' : trim((string) $mailer->ErrorInfo);
+        $already = trim($already);
+
+        if ($already !== '' && str_contains($info, $already)) {
+            $info = trim(str_replace($already, '', $info));
+        }
+
+        return $info === '' || str_contains($already, $info) ? '' : ' (' . $info . ')';
     }
 
     /**
@@ -215,7 +269,8 @@ final class ModeratorMail
     }
 
     /**
-     * How many reviews have come to wait for a moderator in the last hour and wait still, this one counted.
+     * How many reviews, or changes of published ones, have come to wait for a moderator in the last hour and wait still,
+     * this one counted.
      *
      * @return  integer
      *
@@ -225,13 +280,18 @@ final class ModeratorMail
     {
         $since   = Factory::getDate('-1 hour')->toSql();
         $pending = ModerationRules::PENDING;
+
+        // The changes of published reviews that wait count as well (since 1.3.0)
         $query   = $this->db->createQuery()
             ->select('COUNT(*)')
             ->from($this->db->quoteName('#__mucronixreviews_reviews'))
-            ->where($this->db->quoteName('state') . ' = :state')
-            ->where('COALESCE(' . $this->db->quoteName('modified') . ', ' . $this->db->quoteName('created') . ') >= :since')
+            ->where(
+                '((' . $this->db->quoteName('state') . ' = :state AND COALESCE(' . $this->db->quoteName('modified') . ', ' . $this->db->quoteName('created') . ') >= :since)'
+                . ' OR ' . $this->db->quoteName('pending_created') . ' >= :sincePending)'
+            )
             ->bind(':state', $pending, ParameterType::INTEGER)
-            ->bind(':since', $since);
+            ->bind(':since', $since)
+            ->bind(':sincePending', $since);
 
         return (int) $this->db->setQuery($query)->loadResult();
     }
@@ -260,7 +320,7 @@ final class ModeratorMail
             $url = Uri::getInstance(Uri::root())->toString(['scheme', 'host', 'port']) . $url;
         }
 
-        $reason = $language->_($result->created ? 'COM_MUCRONIXREVIEWS_MAIL_REASON_NEW' : 'COM_MUCRONIXREVIEWS_MAIL_REASON_CHANGED');
+        $reason = $language->_($result->created ? 'COM_MUCRONIXREVIEWS_MAIL_REASON_NEW' : ($result->editWaits ? 'COM_MUCRONIXREVIEWS_MAIL_REASON_EDIT' : 'COM_MUCRONIXREVIEWS_MAIL_REASON_CHANGED'));
 
         if ($result->hasLinks) {
             $reason .= ' ' . $language->_('COM_MUCRONIXREVIEWS_MAIL_REASON_LINKS');
@@ -270,10 +330,11 @@ final class ModeratorMail
             $reason .= ' ' . $language->_('COM_MUCRONIXREVIEWS_MAIL_REASON_STOP_WORDS');
         }
 
-        // What is stored: with the field of the text off, an edit keeps the earlier text
+        // What is stored: with the field of the text off, an edit keeps the earlier text; of a change of a published
+        // review, the text that waits (since 1.3.0)
         $id    = $result->id;
         $query = $this->db->createQuery()
-            ->select($this->db->quoteName('text'))
+            ->select($this->db->quoteName($result->editWaits ? 'pending_text' : 'text'))
             ->from($this->db->quoteName('#__mucronixreviews_reviews'))
             ->where($this->db->quoteName('id') . ' = :id')
             ->bind(':id', $id, ParameterType::INTEGER);

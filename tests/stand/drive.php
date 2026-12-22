@@ -4,12 +4,31 @@
  * End-to-end checks of the package on a throwaway Joomla, see README.md. Never touches another site or database of the machine.
  *
  * Usage: php drive.php <folder of the stand> [<package>]
+ *        Anything else, or a folder or package that is not there: nothing runs (exit 2).
  */
+
+// Required by another script, or included: nothing runs
+if (strcasecmp((string) realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')), (string) realpath(__FILE__)) !== 0) {
+    fwrite(STDERR, "drive.php runs only as a command of its own: nothing was run.\n");
+
+    return;
+}
+
+// <folder of the stand> [<package .zip>] and nothing else: a key, a third word, a folder or an archive that is not there
+// is refused with exit 2, before anything runs
+$usage = 'Usage: php drive.php <folder of the stand> [<package .zip>]';
+
+if (count($argv) < 2 || count($argv) > 3 || !is_dir((string) $argv[1]) || (isset($argv[2]) && (!is_file($argv[2]) || !str_ends_with(strtolower($argv[2]), '.zip')))) {
+    fwrite(STDERR, 'Not taken: ' . (implode(' ', array_slice($argv, 1)) ?: 'no arguments') . ". Nothing was run.\n$usage\n");
+    exit(2);
+}
 
 require __DIR__ . '/client.php';
 
-$stand   = rtrim($argv[1] ?? exit("the folder of the stand\n"), '/\\');
+$stand   = rtrim($argv[1] ?? exit((print "the folder of the stand\n") + 1), '/\\');
 $site    = "$stand/site";
+require __DIR__ . '/own.inc.php';
+standOwnsDatabase($stand);
 $package = $argv[2] ?? glob(__DIR__ . '/../../build/pkg_mucronixreviews-lite-*.zip')[0];
 $mutate  = getenv('MUTATE') ?: '';
 
@@ -105,7 +124,7 @@ function breakCopy(): void
     }
 
     if (substr_count($code, $from) !== 1) {
-        exit("mutation $mutate does not apply\n");
+        exit((print "mutation $mutate does not apply\n") + 1);
     }
 
     file_put_contents($path, str_replace($from, $to, $code));
@@ -135,7 +154,8 @@ function options(array $options): void
 /** Puts all the reviews into the past: the pause between two reviews is over */
 function rest(): void
 {
-    run('UPDATE #__mucronixreviews_reviews SET created = created - INTERVAL 10 SECOND, modified = modified - INTERVAL 10 SECOND');
+    // A change that waits counts for the pause as well (since 1.3.0)
+    run('UPDATE #__mucronixreviews_reviews SET created = created - INTERVAL 10 SECOND, modified = modified - INTERVAL 10 SECOND, pending_created = pending_created - INTERVAL 10 SECOND');
 }
 
 function wipe(): void
@@ -160,6 +180,30 @@ function tables(): array
 {
     return array_column(rows("SHOW TABLES LIKE 'st_mucronixreviews%'"), 'Tables_in_stand (st_mucronixreviews%)');
 }
+
+// The schema of this version: the name of the latest file of sql/updates
+const SCHEMA = '1.3.0';
+
+// The table of the reviews as MySQL describes it, without the next id: an updated table has to be a new one
+function reviewsTable(): string
+{
+    return preg_replace('~ AUTO_INCREMENT=\d+~', '', rows('SHOW CREATE TABLE #__mucronixreviews_reviews')[0]['Create Table']);
+}
+
+// Takes away what a table may have: a column or a key a broken package did not add is no error of the run
+function dropIfThere(string $table, array $parts): void
+{
+    foreach ($parts as $part) {
+        try {
+            run("ALTER TABLE $table DROP $part");
+        } catch (mysqli_sql_exception $e) {
+            // not there
+        }
+    }
+}
+
+// The columns of 1.3 and their key, as an older version lacks them
+const PARTS_OF_13 = ['KEY idx_pending', 'COLUMN pending_rating', 'COLUMN pending_text', 'COLUMN pending_created'];
 
 function stats(int $item = 1, string $context = 'com_test.item'): ?string
 {
@@ -272,7 +316,7 @@ check('install: ok', true, str_contains($out, '[OK]'));
 quiet('install', $out);
 check('install: tables', ['st_mucronixreviews_reviews', 'st_mucronixreviews_stats'], tables());
 check('install: plugins enabled', ['1', '1'], array_map('strval', array_column(rows("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND type = 'plugin'"), 'enabled')));
-check('install: schema', '1.2.0', one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"));
+check('install: schema', SCHEMA, one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"));
 check('install: menu', '4', (string) one("SELECT COUNT(*) FROM #__menu WHERE link LIKE '%mucronixreviews%'"));
 check('install: the templates of the emails', ['com_mucronixreviews.moderation', 'com_mucronixreviews.moderation_more'], array_column(rows("SELECT template_id FROM #__mail_templates WHERE extension = 'com_mucronixreviews' AND language = '' ORDER BY template_id"), 'template_id'));
 check('install: parts belong to the package', '3', (string) one("SELECT COUNT(*) FROM #__extensions c JOIN #__extensions p ON c.package_id = p.extension_id WHERE p.element = 'pkg_mucronixreviews'"));
@@ -326,7 +370,7 @@ $anna = (new Client())->login('anna');
 
 [$status, $answer] = $anna->review([]);
 check('first review: status', 200, $status);
-check('first review: answer', ['success' => true, 'published' => true, 'created' => true, 'message' => 'Thank you, your review is published.', 'stats' => ['average' => 5, 'ratings' => 1, 'texts' => 0]], array_diff_key($answer, ['html' => 1]));
+check('first review: answer', ['success' => true, 'published' => true, 'created' => true, 'edit_pending' => false, 'message' => 'Thank you, your review is published.', 'stats' => ['average' => 5, 'ratings' => 1, 'texts' => 0]], array_diff_key($answer, ['html' => 1]));
 check('first review: row', [['context' => 'com_test.item', 'item_id' => '1', 'user_id' => (string) $ids['anna'], 'username' => 'anna', 'rating' => '5', 'text' => null, 'state' => '1', 'modified' => null]],
     rows('SELECT context, item_id, user_id, username, rating, text, state, modified FROM #__mucronixreviews_reviews'));
 check('no title column', '0', (string) one("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'st_mucronixreviews_reviews' AND COLUMN_NAME = 'title'"));
@@ -467,24 +511,27 @@ options([]);
 check('pending: answer', [false, 'Thank you, your review will appear after it has been checked.', 0], [$answer['published'], $answer['message'], $answer['stats']['ratings']]);
 check('pending: stats', '0 0 0 0.00 0 0 0 0 0', stats());
 
-// Edits
-$edit = function (array $options, int $was, array $fields, int $now) use ($anna) {
+// Edits. A change of the text of a published review that waits leaves the review published as it was, its rating with
+// it, and waits apart (since 1.3.0): $waits
+$edit = function (array $options, int $was, array $fields, int $now, bool $waits = false) use ($anna) {
     wipe();
     options($options + ['links' => 'moderate']);
     run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, text, state, created) SELECT 'com_test.item', 1, id, 'old', 5, 'Text', $was, '2026-01-01' FROM #__users WHERE username = 'anna'");
+    // As on a site: the published review is counted before it is changed
+    inside('$service->recalculateAll();');
     $anna->review($fields + ['rating' => 3, 'text' => 'Text']);
-    $row = rows('SELECT rating, state, username FROM #__mucronixreviews_reviews')[0];
-    check('edit: ' . json_encode([$options, $was, $fields], JSON_UNESCAPED_UNICODE), ['3', (string) $now, 'anna', $now === 1 ? '1' : '0'], [$row['rating'], $row['state'], $row['username'], explode(' ', (string) stats())[0]]);
+    $row = rows('SELECT rating, state, username, pending_rating FROM #__mucronixreviews_reviews')[0];
+    check('edit: ' . json_encode([$options, $was, $fields], JSON_UNESCAPED_UNICODE), [$waits ? '5' : '3', (string) $now, 'anna', $now === 1 ? '1' : '0', $waits ? '3' : null], [$row['rating'], $row['state'], $row['username'], explode(' ', (string) stats())[0], $row['pending_rating']]);
 };
 
 foreach (['all', 'text'] as $mode) {
     $edit(['moderation' => $mode], 1, [], 1);
     $edit(['moderation' => $mode], 1, ['title' => 'N'], 1);
-    $edit(['moderation' => $mode], 1, ['text' => 'N'], 0);
+    $edit(['moderation' => $mode], 1, ['text' => 'N'], 1, true);
 }
 
 $edit(['moderation' => 'none'], 1, ['text' => 'N'], 1);
-$edit(['moderation' => 'none'], 1, ['text' => 'shop.ua'], 0);
+$edit(['moderation' => 'none'], 1, ['text' => 'shop.ua'], 1, true);
 
 foreach ([0, -1, -2, -3] as $was) {
     $edit(['moderation' => 'none'], $was, [], $was);
@@ -853,6 +900,11 @@ require __DIR__ . '/stage6.inc.php';
 require __DIR__ . '/stage7.inc.php';
 require __DIR__ . '/stage8.inc.php';
 require __DIR__ . '/stage10.inc.php';
+require __DIR__ . '/stage11.inc.php';
+require __DIR__ . '/stage12.inc.php';
+require __DIR__ . '/stage13.inc.php';
+require __DIR__ . '/stage14.inc.php';
+require __DIR__ . '/stage15.inc.php';
 
 // ---------------------------------------------------------------- uninstallation
 $wholePackage = one("SELECT extension_id FROM #__extensions WHERE element = 'com_mucronixreviews'");
@@ -863,6 +915,8 @@ wipe();
 run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, text, state, created) VALUES ('com_test.item', 1, {$ids['anna']}, 'anna', 4, 'Text', 1, NOW())");
 inside('$service->recalculateAll();');
 $before = [rows('SELECT * FROM #__mucronixreviews_reviews'), stats()];
+$fresh  = reviewsTable();
+check('install: the columns of 1.3 and their key', [['pending_rating', 'pending_text', 'pending_created'], true], [array_column(rows("SHOW COLUMNS FROM #__mucronixreviews_reviews LIKE 'pending\\_%'"), 'Field'), str_contains($fresh, 'KEY `idx_pending` (`pending_created`)')]);
 
 foreach (['never saved' => [], 'yes' => ['keep_data' => 1]] as $name => $options) {
     options($options);
@@ -874,7 +928,7 @@ foreach (['never saved' => [], 'yes' => ['keep_data' => 1]] as $name => $options
     check("uninstall, keep $name: tables", 2, count(tables()));
     check("uninstall, keep $name: data", $before, [rows('SELECT * FROM #__mucronixreviews_reviews'), stats()]);
     check("uninstall, keep $name: the templates of the emails gone", '0', (string) one("SELECT COUNT(*) FROM #__mail_templates WHERE extension = 'com_mucronixreviews'"));
-    check("uninstall, keep $name: mark", 'Mucronix Reviews schema 1.2.0', rows("SHOW TABLE STATUS LIKE 'st_mucronixreviews_stats'")[0]['Comment']);
+    check("uninstall, keep $name: mark", 'Mucronix Reviews schema ' . SCHEMA, rows("SHOW TABLE STATUS LIKE 'st_mucronixreviews_stats'")[0]['Comment']);
     check("site works without it ($name)", 200, (function () { $c = new Client(); $c->get('index.php'); return $c->status; })());
 
     $out = install($package);
@@ -882,15 +936,23 @@ foreach (['never saved' => [], 'yes' => ['keep_data' => 1]] as $name => $options
     quiet("install over kept data ($name)", $out);
     check("install over kept data ($name): data", $before, [rows('SELECT * FROM #__mucronixreviews_reviews'), stats()]);
     check("install over kept data ($name): the templates back", '2', (string) one("SELECT COUNT(*) FROM #__mail_templates WHERE extension = 'com_mucronixreviews'"));
-    check("install over kept data ($name): schema", '1.2.0', one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"));
+    check("install over kept data ($name): schema", SCHEMA, one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"));
 }
 
-// Tables kept from 1.1.0, schema 0.6.0 without the column of 1.2: the installation adds it
+// Tables kept from 1.2.0, schema 1.2.0 without the columns of 1.3: the installation adds them
 remove();
-run('ALTER TABLE #__mucronixreviews_reviews DROP COLUMN moderator_modified');
+dropIfThere('#__mucronixreviews_reviews', PARTS_OF_13);
+run("ALTER TABLE #__mucronixreviews_stats COMMENT = 'Mucronix Reviews schema 1.2.0'");
+$out = install($package);
+// The rows as before, the new columns of them empty
+check('tables kept from 1.2.0: the columns of 1.3 added, the table as a new one, the data as it was, the new columns empty', [true, SCHEMA, $fresh, $before[0]], [str_contains($out, '[OK]') && !str_contains($out, 'could not be updated'), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), reviewsTable(), rows('SELECT * FROM #__mucronixreviews_reviews')]);
+
+// Tables kept from 1.1.0, schema 0.6.0 without the columns of 1.2 and 1.3: the installation adds them
+remove();
+dropIfThere('#__mucronixreviews_reviews', array_merge(['COLUMN moderator_modified'], PARTS_OF_13));
 run("ALTER TABLE #__mucronixreviews_stats COMMENT = 'Mucronix Reviews schema 0.6.0'");
 $out = install($package);
-check('tables kept from 1.1.0: the column of 1.2 added, empty, the data stays', [true, '1', '1.2.0', '0', $before[0]], [str_contains($out, '[OK]'), (string) count(rows("SHOW COLUMNS FROM #__mucronixreviews_reviews LIKE 'moderator_modified'")), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), (string) one('SELECT COUNT(*) FROM #__mucronixreviews_reviews WHERE moderator_modified IS NOT NULL'), rows('SELECT * FROM #__mucronixreviews_reviews')]);
+check('tables kept from 1.1.0: the columns of 1.2 and 1.3 added, empty, the table as a new one, the data stays', [true, $fresh, SCHEMA, '0', $before[0]], [str_contains($out, '[OK]'), reviewsTable(), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), (string) one('SELECT COUNT(*) FROM #__mucronixreviews_reviews WHERE moderator_modified IS NOT NULL'), rows('SELECT * FROM #__mucronixreviews_reviews')]);
 
 // A later version over the tables of this one: its updates have to run
 $later = $stand . '/pkg_mucronixreviews-1.9.0-stand.zip';
@@ -928,7 +990,7 @@ options(['keep_data' => 0]);
 remove();
 check('uninstall, delete: no tables', [], tables());
 install($package);
-check('a clean installation after it', [['st_mucronixreviews_reviews', 'st_mucronixreviews_stats'], '1.2.0', '0', '1'], [tables(), $schema(), (string) count(rows("SHOW COLUMNS FROM #__mucronixreviews_reviews LIKE 'title'")), (string) count(rows("SHOW COLUMNS FROM #__mucronixreviews_reviews LIKE 'moderator_modified'"))]);
+check('a clean installation after it', [['st_mucronixreviews_reviews', 'st_mucronixreviews_stats'], SCHEMA, $fresh], [tables(), $schema(), reviewsTable()]);
 
 
 $web = implode("", array_map("file_get_contents", glob("$stand/{web-*,php-errors}.log", GLOB_BRACE) ?: []));

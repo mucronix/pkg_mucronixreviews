@@ -96,10 +96,19 @@ $states    = $this->rowStates();
                                         <?php echo $this->escape($name); ?>
                                     <?php endif; ?>
                                 </div>
+                                <?php if (!empty($item->pending_created)) : ?>
+                                    <?php $change = mb_strlen((string) $item->pending_excerpt) > 120 ? mb_substr($item->pending_excerpt, 0, 120) . '…' : (string) $item->pending_excerpt; ?>
+                                    <div class="small text-break mxr-edit-waits">
+                                        <span class="badge bg-warning text-dark"><?php echo Text::_('COM_MUCRONIXREVIEWS_LIST_EDIT_WAITS'); ?></span>
+                                        <span aria-hidden="true"><?php echo str_repeat('★', (int) $item->pending_rating) . str_repeat('☆', 5 - (int) $item->pending_rating); ?></span>
+                                        <span class="visually-hidden"><?php echo Text::sprintf('COM_MUCRONIXREVIEWS_N_OF_FIVE', (int) $item->pending_rating); ?></span>
+                                        <?php echo $this->escape($change !== '' ? $change : Text::_('COM_MUCRONIXREVIEWS_STARS_ONLY')); ?>
+                                    </div>
+                                <?php endif; ?>
                             </th>
                             <td class="text-break d-none d-md-table-cell">
                                 <?php if ($item->object->url !== '') : ?>
-                                    <a href="<?php echo $this->escape($item->object->url); ?>" target="_blank" rel="noopener"><?php echo $this->escape($item->object->title); ?><span class="visually-hidden"> <?php echo Text::_('JBROWSERTARGET_NEW_TITLE'); ?></span></a>
+                                    <a href="<?php echo $this->escape($item->object->url); ?>" target="_blank" rel="noopener"><?php echo $this->escape($item->object->title); ?><span class="visually-hidden"> <?php echo Text::_('JGLOBAL_OPENS_IN_A_NEW_WINDOW'); ?></span></a>
                                 <?php else : ?>
                                     <?php echo $this->escape($item->object->title); ?>
                                 <?php endif; ?>

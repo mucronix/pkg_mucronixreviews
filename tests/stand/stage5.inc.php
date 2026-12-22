@@ -7,21 +7,6 @@
 
 require_once __DIR__ . '/mail.inc.php';
 
-/** Sets something in configuration.php of the stand */
-function config(array $values): void
-{
-    global $site;
-
-    $conf = file_get_contents("$site/configuration.php");
-
-    foreach ($values as $name => $value) {
-        $conf = preg_replace('~public \$' . $name . ' = .*?;~', 'public $' . $name . ' = ' . var_export($value, true) . ';', $conf);
-    }
-
-    file_put_contents("$site/configuration.php", $conf);
-    sleep(3);
-}
-
 $mailIds = [];
 
 // Authors of their own: what the earlier checks did to the other accounts does not matter here
@@ -63,12 +48,13 @@ check('mail: stars, published at once: none', [200, true, []], [$status, $answer
 
 [$status, $answer] = $send('anna', ['item_id' => 51, 'rating' => 4, 'text' => 'Changed text of anna']);
 $mails = mailbox();
-check('mail: a published review changed, to moderation: one', [200, false, 1], [$status, $answer['published'] ?? null, count($mails)]);
+// The published review stays on the site while the change waits (since 1.3.0)
+check('mail: a published review changed, the change to moderation: one', [200, true, true, 1], [$status, $answer['published'] ?? null, $answer['edit_pending'] ?? null, count($mails)]);
 check('mail: to the Super Users who receive system emails', [$adminMail], $sink());
 $mail = $mails[0] ?? ['subject' => '', 'body' => ''];
 $id51 = (int) one("SELECT id FROM #__mucronixreviews_reviews WHERE item_id = 51");
 check('mail: subject', 'A review waits for moderation on Stand: Item <i>51', $mail['subject']);
-check('mail: reason', true, str_contains($mail['body'], 'The author has changed the text of the review.'));
+check('mail: reason', true, str_contains($mail['body'], 'The author has changed the text of a published review. The published version stays on the site until the change is accepted.'));
 check('mail: object and its address', [true, true], [str_contains($mail['body'], 'Object: Item <i>51'), str_contains($mail['body'], 'http://127.0.0.1:8097/index.php?item=51')]);
 check('mail: author and rating', [true, true], [str_contains($mail['body'], 'Author: manna'), str_contains($mail['body'], 'Rating: 4 of 5')]);
 check('mail: text', true, str_contains($mail['body'], 'Changed text of anna'));
@@ -216,11 +202,29 @@ touch("$stand/mail/refuse");
 clearMail();
 $log = "$site/administrator/logs/custom-logging.php";
 @unlink($log);
+// The log of the emails that did not go out, a file of its own whatever the options of Joomla (since 1.3.0)
+$mailLog = "$site/administrator/logs/com_mucronixreviews.php";
+@unlink($mailLog);
 [$status, $answer] = $send('dina', ['item_id' => 90, 'rating' => 4, 'text' => 'Refused by the server']);
 unlink("$stand/mail/refuse");
 check('mail: a refusing server: the review is there, the answer as always', [200, true, false, '0'], [$status, $answer['success'] ?? null, $answer['published'] ?? null, (string) one('SELECT state FROM #__mucronixreviews_reviews WHERE item_id = 90')]);
 check('mail: a refusing server: nothing delivered', [], mailbox());
-check('mail: a refusing server: in the log of Joomla, when the category is logged', true, str_contains((string) @file_get_contents($log), 'Email to the moderators, ' . $adminMail . ':'));
+$refusedId = (int) one('SELECT id FROM #__mucronixreviews_reviews WHERE item_id = 90');
+$mailLines = array_values(array_filter(array_map('trim', file($mailLog) ?: []), fn ($line) => $line !== '' && $line[0] !== '#'));
+$mailRaw   = (string) @file_get_contents($mailLog);
+echo 'info: mail: a refusing server: the lines of the log of the emails: ' . json_encode(array_map(fn ($line) => preg_replace('~^\S+ ~', '', $line), $mailLines), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+check('mail: a refusing server: in the log of the emails, an error for each recipient with the number of the review and the class', [true, true], [
+    $mailLines !== [],
+    $mailLines === array_values(array_filter($mailLines, fn ($line) => preg_match('~^\S+ ERROR review ' . $refusedId . ': recipient \d+ of \d+ not sent: [\w\\\\]+Exception: \S~', $line))),
+]);
+check('mail: a refusing server: the log of the emails names neither the address the server gave back, nor the text, nor the author', [false, false, false, false], [
+    stripos($mailRaw, $adminMail) !== false,
+    (bool) preg_match('~[\w.+-]+@[\w.-]+~', $mailRaw),
+    stripos($mailRaw, 'Refused by the server') !== false,
+    stripos($mailRaw, 'dina') !== false,
+]);
+check('mail: a refusing server: not in the log of the category of the component from the options of Joomla any more', false, str_contains((string) @file_get_contents($log), 'not sent'));
+@unlink($mailLog);
 
 config(['mailonline' => false]);
 clearMail();

@@ -5,9 +5,9 @@
  * repository: without them in archive/ these checks are skipped, and the output says so.
  */
 
-// The column of 1.2 is not in the older versions: the data are compared without it, its emptiness on its own
-$noMark  = fn (array $rows): array => array_map(fn (array $row): array => array_diff_key($row, ['moderator_modified' => true]), $rows);
-$older   = ['0.1.0', '0.2.0', '0.3.0', '0.5.2', '1.0.0', '1.0.1', '1.1.0'];
+// The columns of 1.2 and 1.3 are not in the older versions: the data are compared without them, their emptiness on its own
+$noMark  = fn (array $rows): array => array_map(fn (array $row): array => array_diff_key($row, ['moderator_modified' => true, 'pending_rating' => true, 'pending_text' => true, 'pending_created' => true, 'reply_outdated' => true]), $rows);
+$older   = ['0.1.0', '0.2.0', '0.3.0', '0.5.2', '1.0.0', '1.0.1', '1.1.0', '1.2.0'];
 $missing = array_values(array_filter($older, fn ($v) => !is_file(__DIR__ . "/../../archive/pkg_mucronixreviews-$v.zip")));
 
 if ($missing) {
@@ -15,6 +15,13 @@ if ($missing) {
 
     return;
 }
+
+// The table of the reviews of a new installation of this version: every update has to come to it
+install($package);
+$fresh = reviewsTable();
+options(['keep_data' => 0]);
+remove();
+run('DROP TABLE IF EXISTS #__mucronixreviews_reviews, #__mucronixreviews_stats');
 
 // ---------------------------------------------------------------- an update from 0.1.0
 check('0.1.0: ok', true, str_contains(install(__DIR__ . '/../../archive/pkg_mucronixreviews-0.1.0.zip'), '[OK]'));
@@ -28,7 +35,7 @@ check('update: the title is gone', '0', (string) count(rows("SHOW COLUMNS FROM #
 check('update: data and options', [$old, '33'], [$noMark(rows('SELECT * FROM #__mucronixreviews_reviews')), json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"))->text_min]);
 check('update: menu', '4', (string) one("SELECT COUNT(*) FROM #__menu WHERE link LIKE '%mucronixreviews%'"));
 check('update: the templates of the emails', '2', (string) one("SELECT COUNT(*) FROM #__mail_templates WHERE extension = 'com_mucronixreviews'"));
-check('update: one schema', '1.2.0', one("SELECT GROUP_CONCAT(s.version_id) FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"));
+check('update: one schema, the table as a new one', [SCHEMA, $fresh], [one("SELECT GROUP_CONCAT(s.version_id) FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), reviewsTable()]);
 remove();
 run('DROP TABLE #__mucronixreviews_reviews, #__mucronixreviews_stats');
 
@@ -58,7 +65,7 @@ $old = array_map(fn ($row) => array_diff_key($row, ['title' => 1]), $noMark(rows
 $out = install($package);
 check('update from 0.3.0: ok', true, str_contains($out, '[OK]'));
 quiet('update from 0.3.0', $out);
-check('update from 0.3.0: no title, the rest stays', ['0', $old, '1.2.0'], [(string) count(rows("SHOW COLUMNS FROM #__mucronixreviews_reviews LIKE 'title'")), $noMark(rows('SELECT * FROM #__mucronixreviews_reviews')), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
+check('update from 0.3.0: no title, the rest stays', ['0', $old, SCHEMA], [(string) count(rows("SHOW COLUMNS FROM #__mucronixreviews_reviews LIKE 'title'")), $noMark(rows('SELECT * FROM #__mucronixreviews_reviews')), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
 $options = json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"), true);
 check('update from 0.3.0: options stay, the plugin options are not moved', ['55', false], [$options['text_min'] ?? null, isset($options['article_categories'])]);
 check('update from 0.3.0: the new files, no fields in the plugin', [true, false], [is_file("$site/plugins/content/mucronixreviews/src/Text/Shortcodes.php"), str_contains((string) file_get_contents("$site/plugins/content/mucronixreviews/mucronixreviews.xml"), 'name="categories"')]);
@@ -81,13 +88,13 @@ check('0.5.2: no templates', '0', (string) one("SELECT COUNT(*) FROM #__mail_tem
 $out = install($package);
 check('update from 0.5.2: ok', [true, '66'], [str_contains($out, '[OK]'), json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"))->text_min]);
 quiet('update from 0.5.2', $out);
-check('update from 0.5.2: the templates, the schema', [['com_mucronixreviews.moderation', 'com_mucronixreviews.moderation_more'], '1.2.0'], [array_column(rows("SELECT template_id FROM #__mail_templates WHERE extension = 'com_mucronixreviews' ORDER BY template_id"), 'template_id'), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
+check('update from 0.5.2: the templates, the schema', [['com_mucronixreviews.moderation', 'com_mucronixreviews.moderation_more'], SCHEMA], [array_column(rows("SELECT template_id FROM #__mail_templates WHERE extension = 'com_mucronixreviews' ORDER BY template_id"), 'template_id'), one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
 options(['keep_data' => 0]);
 remove();
 run('DROP TABLE IF EXISTS #__mucronixreviews_reviews, #__mucronixreviews_stats');
 
-// ---------------------------------------------------------------- updates from 1.0.0, 1.0.1 and 1.1.0, the versions released before
-foreach (['1.0.0', '1.0.1', '1.1.0'] as $released) {
+// ---------------------------------------------------------------- updates from 1.0.0, 1.0.1, 1.1.0 and 1.2.0, the versions released before
+foreach (['1.0.0', '1.0.1', '1.1.0', '1.2.0'] as $released) {
     install(__DIR__ . "/../../archive/pkg_mucronixreviews-$released.zip");
     options(['text_min' => '77', 'keep_data' => '1', 'schema_contexts' => ['com_content.article']]);
     run("UPDATE #__extensions SET params = '{\"categories\":[2],\"position\":\"before\",\"show\":\"summary\"}' WHERE element = 'mucronixreviews' AND folder = 'content'");
@@ -101,15 +108,16 @@ foreach (['1.0.0', '1.0.1', '1.1.0'] as $released) {
     quiet("update from $released", $out);
     check("update from $released: data, options, the options of the plugin, the disabled plugin stays", [$old, '77', ['com_content.article'], 'summary', '0'], [$noMark(rows('SELECT * FROM #__mucronixreviews_reviews')), json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"))->text_min, json_decode(one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"))->schema_contexts, json_decode(one("SELECT params FROM #__extensions WHERE element = 'mucronixreviews' AND folder = 'content'"))->show ?? null, (string) one("SELECT enabled FROM #__extensions WHERE element = 'mucronixreviews' AND folder = 'system'")]);
     check("update from $released: one update site, the same", [1, $sitesWere], [count($sites()), $sites()]);
-    check("update from $released: the version of the archive, the schema", [preg_replace('~^.*-([0-9.]+(?:-[0-9A-Za-z.]+)?)\.zip$~', '$1', $package), '1.2.0'], [json_decode(one("SELECT manifest_cache FROM #__extensions WHERE element = 'pkg_mucronixreviews'"))->version, one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'")]);
+    check("update from $released: the version of the archive, the schema, the table as a new one", [preg_replace('~^.*-([0-9.]+(?:-[0-9A-Za-z.]+)?)\.zip$~', '$1', $package), SCHEMA, $fresh], [json_decode(one("SELECT manifest_cache FROM #__extensions WHERE element = 'pkg_mucronixreviews'"))->version, one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"), reviewsTable()]);
     run("UPDATE #__extensions SET enabled = 1 WHERE element = 'mucronixreviews' AND folder = 'system'");
     options(['keep_data' => 0]);
     remove();
     run('DROP TABLE IF EXISTS #__mucronixreviews_reviews, #__mucronixreviews_stats, #__mucronixreviews_away');
 }
 
-// ---------------------------------------------------------------- 1.1.0 → this version: the column of 1.2, the same pages
-install(__DIR__ . '/../../archive/pkg_mucronixreviews-1.1.0.zip');
+// ---------------------------------------------------------------- 1.1.0 and 1.2.0 → this version: the new columns empty, the same pages
+foreach (['1.1.0', '1.2.0'] as $released) {
+install(__DIR__ . "/../../archive/pkg_mucronixreviews-$released.zip");
 options(['keep_data' => '1', 'moderation' => 'none', 'allowed_groups' => ['2']]);
 run("UPDATE #__extensions SET params = '{\"categories\":[2],\"position\":\"after\",\"show\":\"full\"}' WHERE element = 'mucronixreviews' AND folder = 'content'");
 $snapUser = user('snap', 2);
@@ -138,11 +146,14 @@ $snapshot = function () use ($snapArticle): array {
 };
 $before = $snapshot();
 $out    = install($package);
-check('update from 1.1.0 to this version: ok', true, str_contains($out, '[OK]'));
-quiet('update from 1.1.0', $out);
-check('update from 1.1.0: the schema of 1.2, the column empty, the reviews, the options and the update site as they were', ['1.2.0', 'NULL NULL', $reviewsWere, $optionsWere, $sitesWere], [
+check("update from $released to this version: ok", true, str_contains($out, '[OK]'));
+quiet("update from $released", $out);
+// A column the update did not add is MISSING, not an error of the run
+$newColumns = fn (): array => array_map(fn (array $row): string => implode(' ', array_map(fn (string $column): string => array_key_exists($column, $row) ? ($row[$column] ?? 'NULL') : 'MISSING', ['moderator_modified', 'pending_rating', 'pending_text', 'pending_created', 'reply_outdated'])), rows('SELECT * FROM #__mucronixreviews_reviews ORDER BY id'));
+check("update from $released: the schema, the table as a new one, the new columns empty (the mark of a reply 0), the reviews, the options and the update site as they were", [SCHEMA, $fresh, array_fill(0, 2, 'NULL NULL NULL NULL 0'), $reviewsWere, $optionsWere, $sitesWere], [
     one("SELECT s.version_id FROM #__schemas s JOIN #__extensions e USING (extension_id) WHERE e.element = 'com_mucronixreviews'"),
-    one("SELECT GROUP_CONCAT(COALESCE(moderator_modified, 'NULL') SEPARATOR ' ') FROM #__mucronixreviews_reviews"),
+    reviewsTable(),
+    $newColumns(),
     rows("SELECT $columns FROM #__mucronixreviews_reviews ORDER BY id"),
     one("SELECT params FROM #__extensions WHERE element = 'com_mucronixreviews'"),
     rows("SELECT u.location, u.enabled FROM #__update_sites u JOIN #__update_sites_extensions ue USING (update_site_id) JOIN #__extensions e USING (extension_id) WHERE e.element = 'pkg_mucronixreviews'"),
@@ -150,12 +161,12 @@ check('update from 1.1.0: the schema of 1.2, the column empty, the reviews, the 
 $after = $snapshot();
 
 foreach ($before as $name => $html) {
-    check("update from 1.1.0: the page ($name) is the same, byte for byte", true, $html === $after[$name] && str_contains($html, 'mxr-'));
+    check("update from $released: the page ($name) is the same, byte for byte", true, $html === $after[$name] && str_contains($html, 'mxr-'));
 
     // What differs, for a look: the two pages next to the stand
     if ($html !== $after[$name]) {
-        file_put_contents("$stand/update-before-$name.html", $html);
-        file_put_contents("$stand/update-after-$name.html", $after[$name]);
+        file_put_contents("$stand/update-$released-before-$name.html", $html);
+        file_put_contents("$stand/update-$released-after-$name.html", $after[$name]);
     }
 }
 
@@ -164,3 +175,5 @@ remove();
 run('DROP TABLE IF EXISTS #__mucronixreviews_reviews, #__mucronixreviews_stats, #__mucronixreviews_away');
 run("DELETE FROM #__content WHERE id = $snapArticle");
 run("DELETE FROM #__users WHERE id = $snapUser");
+run("DELETE FROM #__user_usergroup_map WHERE user_id = $snapUser");
+}

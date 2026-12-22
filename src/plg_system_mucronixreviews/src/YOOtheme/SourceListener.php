@@ -173,6 +173,11 @@ final class SourceListener
                 'date'   => (string) $review->created,
                 // When a moderator changed the text, empty if never (since 1.2.0)
                 'moderated' => (string) $review->moderator_modified,
+                // For the fields plugins add (since 1.3.0): the reply of the owner of the site, plain text, empty if none;
+                // the date of the first reply; 1 if the author changed the review after it. No field of this plugin shows them
+                'reply'          => (string) $review->reply,
+                'reply_date'     => (string) $review->reply_created,
+                'reply_outdated' => (int) $review->reply_outdated,
             ];
         }
 

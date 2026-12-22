@@ -7,7 +7,7 @@
  */
 
 $source = __DIR__ . '/plg_content_mxrdemo';
-$target = rtrim($argv[1] ?? exit("the folder for the archive\n"), '/\\') . '/plg_content_mxrdemo-test.zip';
+$target = rtrim($argv[1] ?? exit((print "the folder for the archive\n") + 1), '/\\') . '/plg_content_mxrdemo-test.zip';
 
 @unlink($target);
 

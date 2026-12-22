@@ -138,6 +138,96 @@ check('T3: nothing left on 31', ['0', null], [(string) one('SELECT COUNT(*) FROM
 $moved = stats(32);
 inside('$service->recalculate("com_test.item", 32);');
 check('T3: the statistics of 32 are those recalculated', ['6 0 16 2.67 2 1 1 1 1', stats(32)], [$moved, $moved]);
+// With moderation (since 1.3.0): the later review wins, but a published one gives way only to a published one. A later
+// one on moderation becomes the change of the published one, waiting as a change of its author does; a later one
+// rejected, trashed or spam goes. The time of a review is the latest of created, modified and its change.
+$put13 = function (int $item, string $user, int $rating, int $state, ?string $text, string $created, ?array $pending = null): int {
+    global $ids;
+    $text    = $text === null ? 'NULL' : "'$text'";
+    [$pr, $pt, $pc] = $pending === null ? ['NULL', 'NULL', 'NULL'] : [$pending[0], "'{$pending[1]}'", "'{$pending[2]}'"];
+    run("INSERT INTO #__mucronixreviews_reviews (context, item_id, user_id, username, rating, text, state, created, pending_rating, pending_text, pending_created)
+        VALUES ('com_test.item', $item, {$ids[$user]}, '$user', $rating, $text, $state, '$created', $pr, $pt, $pc)");
+
+    return (int) one('SELECT LAST_INSERT_ID()');
+};
+$row13 = fn (int $id): array => rows("SELECT item_id, rating, text, state, modified, pending_rating, pending_text, pending_created FROM #__mucronixreviews_reviews WHERE id = $id")[0] ?? [];
+$on13  = fn (int $item): string => (string) one("SELECT COUNT(*) FROM #__mucronixreviews_reviews WHERE item_id = $item");
+
+wipe();
+// anna: published on 42, later on moderation on 41 — the one of 41 becomes the change of 42 (it moved, as a change)
+$annaOld = $put13(42, 'anna', 5, 1, 'Old words', '2026-01-01 10:00:00');
+$annaNew = $put13(41, 'anna', 2, 0, 'New words', '2026-02-01 10:00:00');
+// boris: published on 41, later on moderation on 42 — the published one moves with the change
+$borisOld = $put13(41, 'boris', 4, 1, 'Boris old', '2026-01-01 10:00:00');
+$borisNew = $put13(42, 'boris', 1, 0, 'Boris new', '2026-02-01 10:00:00');
+// vera, gleb, dina: published, later rejected, trashed, spam — the published one stays
+$veraOld = $put13(42, 'vera', 3, 1, 'Vera old', '2026-01-01 10:00:00');
+$veraNew = $put13(41, 'vera', 1, -1, 'Vera new', '2026-02-01 10:00:00');
+$glebOld = $put13(41, 'gleb', 3, 1, 'Gleb old', '2026-01-01 10:00:00');
+$glebNew = $put13(42, 'gleb', 1, -2, 'Gleb new', '2026-02-01 10:00:00');
+$dinaOld = $put13(42, 'dina', 3, 1, 'Dina old', '2026-01-01 10:00:00');
+$dinaNew = $put13(41, 'dina', 1, -3, 'Dina new', '2026-02-01 10:00:00');
+inside('$service->recalculateAll();');
+
+check('T3 moderation: moved and dropped — a review gone into a change is moved, not dropped', '{"moved":3,"dropped":3}', inside('echo json_encode($service->moveReviews("com_test.item", 41, 42));'));
+check('T3 moderation: the later one on moderation is the change of the published one there; its row gone', [
+    ['item_id' => '42', 'rating' => '5', 'text' => 'Old words', 'state' => '1', 'modified' => null, 'pending_rating' => '2', 'pending_text' => 'New words', 'pending_created' => '2026-02-01 10:00:00'], [],
+], [$row13($annaOld), $row13($annaNew)]);
+check('T3 moderation: the published one moved, the later one on moderation its change; its row gone', [
+    ['item_id' => '42', 'rating' => '4', 'text' => 'Boris old', 'state' => '1', 'modified' => null, 'pending_rating' => '1', 'pending_text' => 'Boris new', 'pending_created' => '2026-02-01 10:00:00'], [],
+], [$row13($borisOld), $row13($borisNew)]);
+check('T3 moderation: later rejected, trashed, spam — the published one stays, they go', [['42', '42', '42'], [[], [], []]], [
+    [$row13($veraOld)['item_id'] ?? null, $row13($glebOld)['item_id'] ?? null, $row13($dinaOld)['item_id'] ?? null], [$row13($veraNew), $row13($glebNew), $row13($dinaNew)],
+]);
+check('T3 moderation: nothing left on 41; the statistics of 42 are of the published ones', ['0', '5 5 18 3.60 0 0 3 1 1', null], [$on13(41), stats(42), stats(41)]);
+
+wipe();
+// anna: on moderation, later rejected — neither published, the later one wins
+$annaOld = $put13(44, 'anna', 5, 0, 'Anna waits', '2026-01-01 10:00:00');
+$annaNew = $put13(43, 'anna', 2, -1, 'Anna rejected', '2026-02-01 10:00:00');
+// boris: rejected, later on moderation — the later one wins
+$borisOld = $put13(43, 'boris', 4, -1, 'Boris rejected', '2026-01-01 10:00:00');
+$borisNew = $put13(44, 'boris', 1, 0, 'Boris waits', '2026-02-01 10:00:00');
+// avtor: on moderation, later published — the published one wins
+$avtorOld = $put13(43, 'avtor', 4, 0, 'Avtor waits', '2026-01-01 10:00:00');
+$avtorNew = $put13(44, 'avtor', 2, 1, 'Avtor published', '2026-02-01 10:00:00');
+// vera: published with a change of March, later on moderation in April — the new one replaces the change
+$veraOld = $put13(44, 'vera', 3, 1, 'Vera published', '2026-01-01 10:00:00', [2, 'Vera waiting', '2026-03-01 10:00:00']);
+$veraNew = $put13(43, 'vera', 5, 0, 'Vera newer', '2026-04-01 10:00:00');
+// gleb: published with a change of April, on moderation of March — the change makes the published one the later: it wins
+$glebOld = $put13(43, 'gleb', 3, 1, 'Gleb published', '2026-01-01 10:00:00', [4, 'Gleb waiting', '2026-04-01 10:00:00']);
+$glebNew = $put13(44, 'gleb', 1, 0, 'Gleb on moderation', '2026-03-01 10:00:00');
+inside('$service->recalculateAll();');
+
+check('T3 moderation: moved and dropped when neither or the later one is published, and with a change', '{"moved":3,"dropped":4}', inside('echo json_encode($service->moveReviews("com_test.item", 43, 44));'));
+check('T3 moderation: neither published — the later one wins, whatever its state', [['44', '-1'], [], ['44', '0'], []], [
+    [$row13($annaNew)['item_id'] ?? null, $row13($annaNew)['state'] ?? null], $row13($annaOld), [$row13($borisNew)['item_id'] ?? null, $row13($borisNew)['state'] ?? null], $row13($borisOld),
+]);
+check('T3 moderation: the later one published wins over one on moderation', [['44', '1'], []], [[$row13($avtorNew)['item_id'] ?? null, $row13($avtorNew)['state'] ?? null], $row13($avtorOld)]);
+check('T3 moderation: a later one on moderation replaces the change that waited', [
+    ['item_id' => '44', 'rating' => '3', 'text' => 'Vera published', 'state' => '1', 'modified' => null, 'pending_rating' => '5', 'pending_text' => 'Vera newer', 'pending_created' => '2026-04-01 10:00:00'], [],
+], [$row13($veraOld), $row13($veraNew)]);
+check('T3 moderation: the time of the change counts — the published one with a later change wins, its change kept', [
+    ['item_id' => '44', 'rating' => '3', 'text' => 'Gleb published', 'state' => '1', 'modified' => null, 'pending_rating' => '4', 'pending_text' => 'Gleb waiting', 'pending_created' => '2026-04-01 10:00:00'], [],
+], [$row13($glebOld), $row13($glebNew)]);
+
+wipe();
+// The text of the later one on moderation is the published one: only the rating differs. As when the author gives the
+// published text back: the rating at once, no change (the one that waited goes too), the later row gone
+$annaOld = $put13(46, 'anna', 5, 1, 'Same words', '2026-01-01 10:00:00', [1, 'Anna waiting', '2026-02-01 10:00:00']);
+$annaNew = $put13(45, 'anna', 2, 0, 'Same words', '2026-03-01 10:00:00');
+$borisOld = $put13(45, 'boris', 4, 1, null, '2026-01-01 10:00:00');
+$borisNew = $put13(46, 'boris', 3, 0, null, '2026-03-01 10:00:00');
+inside('$service->recalculateAll();');
+check('T3 moderation, the same text: moved and dropped', '{"moved":2,"dropped":0}', inside('echo json_encode($service->moveReviews("com_test.item", 45, 46));'));
+check('T3 moderation, the same text: the rating at once, modified at the time of the later one, no change', [
+    ['item_id' => '46', 'rating' => '2', 'text' => 'Same words', 'state' => '1', 'modified' => '2026-03-01 10:00:00', 'pending_rating' => null, 'pending_text' => null, 'pending_created' => null], [],
+    ['item_id' => '46', 'rating' => '3', 'text' => null, 'state' => '1', 'modified' => '2026-03-01 10:00:00', 'pending_rating' => null, 'pending_text' => null, 'pending_created' => null], [],
+], [$row13($annaOld), $row13($annaNew), $row13($borisOld), $row13($borisNew)]);
+$moved = stats(46);
+inside('$service->recalculate("com_test.item", 46);');
+check('T3 moderation, the same text: the statistics of 46 with the new ratings', ['2 1 5 2.50 0 1 1 0 0', stats(46)], [$moved, $moved]);
+
 check('T3: not two objects', 'refused refused refused', trim(inside('foreach ([[5, 5], [0, 5], [5, -1]] as [$a, $b]) { try { $service->moveReviews("com_test.item", $a, $b); } catch (InvalidArgumentException $e) { echo "refused "; } }')));
 
 // A failure in the middle undoes everything: a trigger of the stand refuses the move to 999
@@ -194,7 +284,8 @@ $order = fn (string $arguments) => inside('$db = Joomla\CMS\Factory::getContaine
     echo implode(" ", $db->setQuery($q)->loadColumn());');
 check('T5: by the average, none last', '6 7 8 10 9', $order('"DESC"'));
 check('T5: by the average, from the lowest, none last', '8 10 7 6 9', $order('"asc"'));
-check('T5: weighted: one 5 does not come before fifty 4', '7 6 10 8 9', $order('"DESC", "weighted", 5'));
+// The average of these objects is 3.66 (227 / 62): only below 195 / 49 (3.98) is one 5 pulled under fifty 4
+check('T5: weighted, the average of the type 3.66: one 5 pulled under fifty 4, one 2 pulled over ten 2', '7 6 10 8 9', $order('"DESC", "weighted", 5'));
 check('T5: the rows of the query stay, with the count of a list', '5 5', inside('$db = Joomla\CMS\Factory::getContainer()->get(Joomla\Database\DatabaseInterface::class);
     $q = $db->createQuery()->select("n.id")->from("(SELECT 6 AS id UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10) AS n");
     $alias = $service->joinStats($q, "com_test.item", "n.id"); $service->orderByRating($q, $alias, "DESC", "weighted", 5);
@@ -204,6 +295,27 @@ check('T5: no such order', 'refused refused refused refused', trim(inside('$q = 
     $alias = $service->joinStats($q, "com_test.item", "1");
     foreach ([["x", "DESC", "average", 0], [$alias, "UP", "average", 0], [$alias, "DESC", "best", 0], [$alias, "DESC", "weighted", 0]] as $a) {
         try { $service->orderByRating($q, ...$a); } catch (InvalidArgumentException $e) { echo "refused "; } }')));
+
+// The average of a shop, about 4.5 (449 / 101): one 5 on 6, fifty 4 on 7, twenty of 4.7 on 8 (fourteen 5, six 4),
+// thirty 5 on 9, none on 10. One 5 is pulled to the average (4.54) and goes over fifty 4 (4.04), which are under it;
+// twenty of 4.7 (4.65) and thirty 5 (4.92) stay over one 5.
+wipe();
+$put(6, null, 5, '2026-01-01 10:00:00');
+
+for ($n = 0; $n < 50; $n++) {
+    $put(7, null, 4, '2026-01-01 10:00:00');
+}
+
+for ($n = 0; $n < 20; $n++) {
+    $put(8, null, $n < 14 ? 5 : 4, '2026-01-01 10:00:00');
+}
+
+for ($n = 0; $n < 30; $n++) {
+    $put(9, null, 5, '2026-01-01 10:00:00');
+}
+
+inside('$service->recalculateAll();');
+check('T5: weighted, the average of the type about 4.5: thirty 5, twenty of 4.7, one 5 pulled to the average over fifty 4, none last', '9 8 6 7 10', $order('"DESC", "weighted", 5'));
 
 // ---------------------------------------------------------------- T6: the rating for markup of its own
 wipe();

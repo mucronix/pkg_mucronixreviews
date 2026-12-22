@@ -84,9 +84,21 @@ class ReviewsController extends BaseController
         }
 
         if ($ids = $this->chosen()) {
-            $changed = $this->service()->setState($ids, self::TASKS[$task]);
+            $changed = $this->service()->moderate($ids, self::TASKS[$task]);
+            $edits   = $changed['taken'] + $changed['rejected'];
 
-            $this->setMessage(Text::plural('COM_MUCRONIXREVIEWS_N_ITEMS_' . strtoupper($task), $changed));
+            // The changes of published reviews are told apart: their reviews have not changed their state (since 1.3.0)
+            if ($changed['reviews'] > 0 || $edits === 0) {
+                $this->app->enqueueMessage(Text::plural('COM_MUCRONIXREVIEWS_N_ITEMS_' . strtoupper($task), $changed['reviews']));
+            }
+
+            if ($changed['taken'] > 0) {
+                $this->app->enqueueMessage(Text::sprintf('COM_MUCRONIXREVIEWS_N_EDITS_TAKEN', $changed['taken']));
+            }
+
+            if ($changed['rejected'] > 0) {
+                $this->app->enqueueMessage(Text::sprintf('COM_MUCRONIXREVIEWS_N_EDITS_REJECTED', $changed['rejected']));
+            }
         }
 
         $this->toList();

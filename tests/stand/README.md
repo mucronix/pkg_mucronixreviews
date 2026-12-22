@@ -13,6 +13,7 @@ End-to-end checks of the package on a throwaway Joomla with a MySQL of its own, 
 
 `setup` makes a new stand and leaves it running; `up` starts a stand made before; `down` stops the running one. The programs come from `PHP`, `MYSQLD`, `MYSQL` (by default `php`, `mysqld`, `mysql` in `PATH`). `LANGS` is only read; without it the stand has English only, and the checks of the Russian and Ukrainian strings fail.
 
+- **PHP, mysqld and mysql for `up` and `down`.** `stand.sh` starts the web servers by `PHP` and MySQL by `MYSQLD`, and stops the MySQL running by `MYSQL`: one of them not found, it stops with code 3; after `up`, `SELECT @@datadir` on 127.0.0.1:33998 has to be the folder `mysql-data` of the stand (`\` or `/` alike), or it stops with code 4. drive.php, addresses.php, yootheme.php, mutants.php and clean-check.php check the same first (`own.inc.php`) and refuse to run on the database of another stand, code 2. In Git Bash: `PHP=/d/OSPanel1/modules/PHP-8.3/php.exe MYSQLD=/d/OSPanel1/modules/MySQL-8.4/bin/mysqld.exe MYSQL=/d/OSPanel1/modules/MySQL-8.4/bin/mysql.exe tests/stand/stand.sh up <stand>`, the same PHP for the checks.
 - **One stand at a time.** All stands use MySQL on 127.0.0.1:33998 and the web servers on 127.0.0.1:8097–8102. A check run against one stand while another is up writes into the database of the one that is up. Before a run on another stand: `stand.sh up <that stand>` (it stops the running one first).
 - **`live_site` under `php -S`.** The built-in server runs as `cli-server`; Joomla takes it for the command line and makes its base address of the path of the request (`Uri::base()`), so return addresses come out as `index.php/index.php?…`. Not so under Apache or PHP-FPM. `setup` sets `live_site = 'http://127.0.0.1:8097'` in `configuration.php`; a stand made by hand needs the same.
 - **SEF.** Left as Joomla installs it: SEF on, URL rewriting off (addresses `/index.php/…`). `php -S` rewrites nothing, so rewriting must stay off; the checks pass with SEF on and with SEF off.
@@ -24,6 +25,8 @@ End-to-end checks of the package on a throwaway Joomla with a MySQL of its own, 
 - **Tested with** names only the versions of Joomla on which the whole run has passed.
 
 `php tests/stand/clean-check.php <stand>` on a new stand (nothing of the package installed): install, uninstall keeping the data, install over it, uninstall deleting it; after each uninstallation the files and the tables of the site are compared with a snapshot taken before the installation. `BREAK=file` or `BREAK=table` leaves something behind on purpose: the snapshot checks must turn red. A stand that `drive.php` has used is as good once the package is uninstalled with its data (`keep_data` 0): the first check of `clean-check.php` says whether anything of it is left.
+
+**The order on every stand: `clean-check.php` first, then `drive.php`.** `drive.php` and `addresses.php` leave the package installed, and `clean-check.php` run after them turns red at its first check ("before: nothing of the package") for that reason only.
 
 ## By hand
 

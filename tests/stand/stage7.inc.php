@@ -39,7 +39,7 @@ $copyAs = function (string $to, string $version, array $changes = []) use ($pack
         $code = (string) $outer->getFromName($file);
 
         if (substr_count($code, $from) !== 1) {
-            exit("the change of $file does not apply\n");
+            exit((print "the change of $file does not apply\n") + 1);
         }
 
         $outer->addFromString($file, str_replace($from, $with, $code));

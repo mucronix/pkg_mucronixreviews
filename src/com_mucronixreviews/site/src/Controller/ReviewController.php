@@ -70,7 +70,8 @@ class ReviewController extends BaseController
 
         $this->app->setUserState($this->formKey($context, $itemId), null);
 
-        $message = Text::_($result->isPublished() ? 'COM_MUCRONIXREVIEWS_SAVED_PUBLISHED' : 'COM_MUCRONIXREVIEWS_SAVED_PENDING');
+        // A change that waits leaves the published review on the site (since 1.3.0)
+        $message = Text::_($result->editWaits ? 'COM_MUCRONIXREVIEWS_SAVED_EDIT_PENDING' : ($result->isPublished() ? 'COM_MUCRONIXREVIEWS_SAVED_PUBLISHED' : 'COM_MUCRONIXREVIEWS_SAVED_PENDING'));
 
         if ($this->isJson()) {
             $stats   = $this->component()->getReviewService()->getStats($context, $itemId);
@@ -79,12 +80,13 @@ class ReviewController extends BaseController
             $this->respond(
                 200,
                 [
-                    'success'   => true,
-                    'published' => $result->isPublished(),
-                    'created'   => $result->created,
-                    'message'   => $message,
-                    'stats'     => ['average' => $stats->rating_average, 'ratings' => $stats->rating_count, 'texts' => $stats->text_count],
-                    'html'      => $this->component()->getBlockRenderer()->renderBody($context, $itemId, $options),
+                    'success'      => true,
+                    'published'    => $result->isPublished(),
+                    'created'      => $result->created,
+                    'edit_pending' => $result->editWaits,
+                    'message'      => $message,
+                    'stats'        => ['average' => $stats->rating_average, 'ratings' => $stats->rating_count, 'texts' => $stats->text_count],
+                    'html'         => $this->component()->getBlockRenderer()->renderBody($context, $itemId, $options),
                 ]
             );
         }

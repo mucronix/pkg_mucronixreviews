@@ -20,9 +20,11 @@ require $service . 'ModerationRules.php';
 require $service . 'SchemaGraph.php';
 require $service . 'SaveResult.php';
 require $service . 'ModeratorMail.php';
+require $service . 'MailLog.php';
 require $tree . '/plg_content_mucronixreviews/src/Text/Shortcodes.php';
 
 use Mucronix\Component\MucronixReviews\Administrator\Service\LinkDetector;
+use Mucronix\Component\MucronixReviews\Administrator\Service\MailLog;
 use Mucronix\Component\MucronixReviews\Administrator\Service\ModerationRules;
 use Mucronix\Component\MucronixReviews\Administrator\Service\ModeratorMail;
 use Mucronix\Component\MucronixReviews\Administrator\Service\SaveResult;
@@ -154,6 +156,20 @@ foreach (['all', 'text', 'none'] as $mode) {
 $none = new Settings(['moderation' => 'none', 'links' => 'allow']);
 check('new without a stop word: none', 1, ModerationRules::stateOfNew($none, true, false, false));
 check('edited without a stop word: none', 1, ModerationRules::stateOfEdited($none, 1, true, false, false));
+
+// A change of the text of a published review waits apart (since 1.3.0): moderation, links, has links, has stops => waits
+$editWaits = [
+    ['all', 'allow', false, false, true], ['text', 'allow', false, false, true], ['none', 'allow', false, false, false],
+    ['none', 'moderate', true, false, true], ['none', 'moderate', false, false, false], ['none', 'allow', true, false, false],
+    ['none', 'allow', false, true, true], ['none', 'forbid', true, false, false],
+];
+
+foreach ($editWaits as [$mode, $linksMode, $hasLinks, $hasStops, $waits]) {
+    $settings = new Settings(['moderation' => $mode, 'links' => $linksMode]);
+    check("edit waits: $mode/$linksMode " . json_encode([$hasLinks, $hasStops]), $waits, ModerationRules::editWaits($settings, $hasLinks, $hasStops));
+    // The same as the published review changed goes to moderation: one rule for both
+    check("edit waits as the state of a published edit: $mode/$linksMode " . json_encode([$hasLinks, $hasStops]), $waits ? 0 : 1, ModerationRules::stateOfEdited($settings, 1, true, $hasLinks, $hasStops));
+}
 
 // Entries of a list: lines or commas, spaces at the ends and empty ones go
 check('entries: lines and commas', ['казино', 'viagra*', '*porn*', 'ставк*'], StopWords::entries("казино, viagra*\r\n\n  *porn* ,,\n\tставк*  \n"));
@@ -409,6 +425,10 @@ check('needs a moderator: new and waiting', true, (new SaveResult(1, $W, true))-
 check('needs a moderator: waited already', false, (new SaveResult(1, $W, false, $W))->needsModerator());
 check('needs a moderator: published again', true, (new SaveResult(1, $W, false, $P))->needsModerator());
 check('needs a moderator: published', false, (new SaveResult(1, $P, true))->needsModerator());
+// A change of a published review (since 1.3.0): the review stays published; the first change that waits is told, the next not
+check('needs a moderator: a change of a published review comes to wait', true, (new SaveResult(1, $P, false, $P, false, false, true, false))->needsModerator());
+check('needs a moderator: a change replaces one that waited', false, (new SaveResult(1, $P, false, $P, false, false, true, true))->needsModerator());
+check('result: a change that waits, the review published', [true, true, false], [(new SaveResult(1, $P, false, $P, false, false, true))->editWaits, (new SaveResult(1, $P, false, $P, false, false, true))->isPublished(), (new SaveResult(1, $P, false, $P))->editWaits]);
 check('result: stop words', [false, true], [(new SaveResult(1, $W, true))->hasStops, (new SaveResult(1, $W, true, null, false, true))->hasStops]);
 
 $fresh = new Settings([]);
@@ -432,6 +452,16 @@ check('excerpt: short stays', 'Хороший товар', ModeratorMail::excerp
 $long = str_repeat('я', 299) . ' ' . str_repeat('б', 10);
 check('excerpt: 300 characters and an ellipsis', str_repeat('я', 299) . '…', ModeratorMail::excerpt($long));
 check('excerpt: exactly 300 stays', str_repeat('ж', 300), ModeratorMail::excerpt(str_repeat('ж', 300)));
+
+// The log of the emails that did not go out (since 1.3.0): no text, no address, no name, one line, not too long
+check('mail log: an address goes, whatever it is', 'SMTP Error: The following recipients failed: [address], <[address]>', MailLog::clean('SMTP Error: The following recipients failed: dev@mucronix.com, <Ivan.Petrov+x@пошта.укр>'));
+check('mail log: the private strings go, the longest first, whatever the case', 'Text [cut] by [cut]: failed', MailLog::clean('Text ОТЛИЧНЫЙ ТОВАР, советую by Иван Петров: failed', ['Иван', 'Иван Петров', 'отличный товар, советую']));
+check('mail log: shorter than three letters is no name to look for', 'Connection failed to host', MailLog::clean('Connection failed to host', ['Ян', 'o', ' ']));
+check('mail log: a pattern sign in a name is a letter', 'Error near [cut] here', MailLog::clean('Error near a.b*c~d here', ['a.b*c~d']));
+check('mail log: one line', 'first second third', MailLog::clean("first\r\n  second\tthird "));
+check('mail log: 300 characters at most', str_repeat('x', MailLog::MAX - 1) . '…', MailLog::clean(str_repeat('x', 500)));
+check('mail log: exactly 300 stays', str_repeat('y', MailLog::MAX), MailLog::clean(str_repeat('y', MailLog::MAX)));
+check('mail log: its own category and file', ['com_mucronixreviews.mail', 'com_mucronixreviews.php'], [MailLog::CATEGORY, MailLog::FILE]);
 
 echo $failed ? "\n$failed failed, $passed passed\n" : "all $passed passed\n";
 exit($failed ? 1 : 0);

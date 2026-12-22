@@ -9,8 +9,10 @@
 
 require __DIR__ . '/client.php';
 
-$stand = rtrim($argv[1] ?? exit("the folder of the stand\n"), '/\\');
+$stand = rtrim($argv[1] ?? exit((print "the folder of the stand\n") + 1), '/\\');
 $site  = "$stand/site";
+require __DIR__ . '/own.inc.php';
+standOwnsDatabase($stand);
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 $db = new mysqli('127.0.0.1', 'stand', 'stand-only-pass-1', 'stand', 33998);
